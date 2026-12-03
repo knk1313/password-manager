@@ -429,11 +429,36 @@ public final class AppModel: ObservableObject {
     }
 
     static func write(_ attachment: Attachment, to url: URL) throws {
+        try writePrivate(attachment.data, to: url)
+    }
+
+    static func writePrivate(_ data: Data, to url: URL) throws {
         let manager = FileManager.default
         if manager.fileExists(atPath: url.path) { try manager.removeItem(at: url) }
-        guard manager.createFile(atPath: url.path, contents: attachment.data, attributes: [.posixPermissions: 0o600]) else {
+        guard manager.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }
+    }
+
+    @Published public var showingExport = false
+    @Published public var exportMessage: String?
+
+    public func exportVault(format: ExportFormat, password: String) async throws -> VaultExportResult {
+        guard phase == .unlocked, let secretKey else { throw VaultError.wrongPasswordOrSecretKey }
+        let store = self.store
+        let minimumIterations = self.minimumIterations
+        let date = now()
+        let contents = try await Task.detached(priority: .userInitiated) {
+            try VaultSession.unlock(
+                store: store, password: password, secretKey: secretKey, minimumIterations: minimumIterations, allowOlder: true
+            ).contents
+        }.value
+        return try VaultExport.export(contents, as: format, at: date)
+    }
+
+    public func saveExport(_ result: VaultExportResult, to url: URL) throws {
+        try AppModel.writePrivate(result.data, to: url)
+        exportMessage = "\(result.summary)（\(url.lastPathComponent)）"
     }
 
     public func copy(_ value: String) {
