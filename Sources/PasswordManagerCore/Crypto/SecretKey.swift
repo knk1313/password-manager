@@ -103,7 +103,8 @@ public struct SecretKey: Equatable {
 
     public init(parsing text: String) throws {
         var cleaned = text.uppercased().filter { !$0.isWhitespace && $0 != "-" }
-        guard cleaned.hasPrefix(SecretKey.version) else { throw CryptoError.invalidInput }
+        let prefix = String(cleaned.prefix(SecretKey.version.count).map { SecretKey.aliases[$0] ?? $0 })
+        guard prefix == SecretKey.version else { throw CryptoError.invalidInput }
         cleaned.removeFirst(SecretKey.version.count)
         guard cleaned.count == SecretKey.groupSizes.reduce(0, +),
               let data = Base32.decode(cleaned, alphabet: Base32.crockford, aliases: SecretKey.aliases),
