@@ -11,6 +11,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case list
         case fill
         case file
+        case save
     }
 
     public var version: Int
@@ -20,6 +21,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     public var url: String?
     public var itemID: String?
     public var name: String?
+    public var credentials: AgentCredentials?
 
     public init(references: [String], command: String) {
         self.version = 1
@@ -28,7 +30,14 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         self.command = command
     }
 
-    public init(kind: Kind, command: String, url: String? = nil, itemID: String? = nil, name: String? = nil) {
+    public init(
+        kind: Kind,
+        command: String,
+        url: String? = nil,
+        itemID: String? = nil,
+        name: String? = nil,
+        credentials: AgentCredentials? = nil
+    ) {
         self.version = 1
         self.kind = kind
         self.references = []
@@ -36,6 +45,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         self.url = url
         self.itemID = itemID
         self.name = name
+        self.credentials = credentials
     }
 
     public init(from decoder: Decoder) throws {
@@ -47,6 +57,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         url = try container.decodeIfPresent(String.self, forKey: .url)
         itemID = try container.decodeIfPresent(String.self, forKey: .itemID)
         name = try container.decodeIfPresent(String.self, forKey: .name)
+        credentials = try container.decodeIfPresent(AgentCredentials.self, forKey: .credentials)
     }
 }
 
@@ -151,6 +162,20 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             } catch {
                 return AgentResponse(status: .error, message: error.localizedDescription)
             }
+        case .save:
+            return AgentResponse(status: .error, message: "ログインの保存は Password Manager アプリが開いているときだけ")
+        }
+    }
+
+    public static func saving(_ request: AgentRequest, in contents: inout VaultContents, at date: Date = Date()) -> AgentResponse {
+        guard let url = request.url, let credentials = request.credentials else {
+            return AgentResponse(status: .error, message: "依頼の形が違う")
+        }
+        do {
+            let outcome = try contents.saveLogin(pageURL: url, username: credentials.username, password: credentials.password, at: date)
+            return AgentResponse(status: .ok, message: outcome.message, items: [AgentItem(outcome.item)])
+        } catch {
+            return AgentResponse(status: .error, message: error.localizedDescription)
         }
     }
 

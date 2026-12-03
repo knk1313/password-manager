@@ -559,7 +559,8 @@ public final class AppModel: ObservableObject {
         guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
         let terminal = terminalSession(peer)
         if !hasValidGrant(terminal.key) {
-            guard await approve(terminal, reason: "\(terminal.name) の「\(request.command.prefix(80))」に保管庫の値を渡す") else {
+            let purpose = request.kind == .save ? "からログインを保管庫に保存する" : "に保管庫の値を渡す"
+            guard await approve(terminal, reason: "\(terminal.name) の「\(request.command.prefix(80))」\(purpose)") else {
                 return AgentResponse(status: .denied, message: "Password Manager で許可されなかった")
             }
         }
@@ -568,7 +569,27 @@ public final class AppModel: ObservableObject {
         guard phase == .unlocked else { return AgentResponse(status: .locked) }
         let date = now()
         agentGrants[terminal.key]?.lastUsed = date
+        if request.kind == .save {
+            return saveFromAgent(request, at: date)
+        }
         return AgentResponse.answering(request, in: contents, at: date)
+    }
+
+    func saveFromAgent(_ request: AgentRequest, at date: Date) -> AgentResponse {
+        guard let session else { return AgentResponse(status: .locked) }
+        var response = AgentResponse(status: .error, message: "依頼の形が違う")
+        do {
+            try session.modify { latest in
+                let before = latest
+                response = AgentResponse.saving(request, in: &latest, at: date)
+                if response.status != .ok || latest == before { throw AgentSaveRejected() }
+            }
+        } catch is AgentSaveRejected {
+        } catch {
+            response = AgentResponse(status: .error, message: error.localizedDescription)
+        }
+        contents = session.contents
+        return response
     }
 
     func hasValidGrant(_ key: String) -> Bool {
@@ -695,3 +716,5 @@ public final class AppModel: ObservableObject {
         lock()
     }
 }
+
+struct AgentSaveRejected: Error {}

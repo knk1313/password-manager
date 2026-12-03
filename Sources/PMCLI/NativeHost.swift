@@ -25,10 +25,13 @@ struct BrowserMessage: Decodable {
     var kind: AgentRequest.Kind
     var url: String?
     var itemID: String?
+    var username: String?
+    var password: String?
 }
 
 extension CLI {
     static let browserCommand = "Chrome 拡張"
+    static let browserKinds: [AgentRequest.Kind] = [.list, .fill, .save]
 
     func nativeHost(origin: String) -> Int32 {
         guard let port = env.nativePort else {
@@ -45,8 +48,18 @@ extension CLI {
         let response: AgentResponse
         if message.count > NativeMessaging.maxIncomingBytes {
             response = AgentResponse(status: .error, message: "依頼が大きすぎる")
-        } else if let decoded = try? JSONDecoder().decode(BrowserMessage.self, from: message), [AgentRequest.Kind.list, .fill].contains(decoded.kind) {
-            let request = AgentRequest(kind: decoded.kind, command: CLI.browserCommand, url: decoded.url, itemID: decoded.itemID)
+        } else if let decoded = try? JSONDecoder().decode(BrowserMessage.self, from: message), CLI.browserKinds.contains(decoded.kind) {
+            var credentials: AgentCredentials?
+            if decoded.kind == .save {
+                credentials = AgentCredentials(username: decoded.username ?? "", password: decoded.password ?? "", oneTimeCode: nil)
+            }
+            let request = AgentRequest(
+                kind: decoded.kind,
+                command: CLI.browserCommand,
+                url: decoded.url,
+                itemID: decoded.itemID,
+                credentials: credentials
+            )
             if let agent = env.agent, let answer = try? agent.send(request) {
                 response = answer
             } else {

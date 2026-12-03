@@ -1,9 +1,12 @@
-import { fillPage } from "./fill.js";
+import { fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
 
 const HOST = "com.knk1313.password_manager";
 const site = document.getElementById("site");
 const statusLine = document.getElementById("status");
 const list = document.getElementById("items");
+const actions = document.getElementById("actions");
+const saveButton = document.getElementById("save");
+const generateButton = document.getElementById("generate");
 
 function show(message) {
   statusLine.textContent = message;
@@ -39,6 +42,61 @@ async function fill(tab, item) {
     return;
   }
   window.close();
+}
+
+async function run(tab, func, args) {
+  const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func, args });
+  return result?.result;
+}
+
+async function save(tab, username, password) {
+  return ask({ kind: "save", url: tab.url, username, password });
+}
+
+async function saveTyped(tab) {
+  const typed = await run(tab, readLogin, [new URL(tab.url).origin]);
+  if (!typed || typed.reason) {
+    show(typed?.reason === "origin" ? "ページが変わったので読めませんでした" : "パスワード欄が空です。入力してから押してください");
+    return;
+  }
+  show("保存しています…");
+  const response = await save(tab, typed.username, typed.password);
+  show(response.status === "ok" ? response.message : explain(response));
+}
+
+async function generate(tab) {
+  const origin = new URL(tab.url).origin;
+  const password = generatePassword();
+  const check = await run(tab, fillNewPassword, [origin, password, true]);
+  if (!check || check.reason) {
+    show(check?.reason === "origin" ? "ページが変わったので入れませんでした" : "パスワード欄が見つかりませんでした");
+    return;
+  }
+  show("新しいパスワードを保存しています…");
+  const response = await save(tab, check.username, password);
+  if (response.status !== "ok") {
+    show(explain(response));
+    return;
+  }
+  const filled = await run(tab, fillNewPassword, [origin, password, false]);
+  if (!filled || filled.filled === 0) {
+    show(`${response.message}。ページには入れられなかったので、一覧から入れてください`);
+    return;
+  }
+  show(`${response.message}。ページの ${filled.filled} 個の欄に入れました。送信して登録を終えてください`);
+}
+
+function guard(task) {
+  return () => {
+    saveButton.disabled = true;
+    generateButton.disabled = true;
+    task()
+      .catch((error) => show(String(error.message ?? error)))
+      .finally(() => {
+        saveButton.disabled = false;
+        generateButton.disabled = false;
+      });
+  };
 }
 
 function render(tab, items) {
@@ -80,6 +138,9 @@ async function main() {
     show(explain(response));
     return;
   }
+  saveButton.addEventListener("click", guard(() => saveTyped(tab)));
+  generateButton.addEventListener("click", guard(() => generate(tab)));
+  actions.hidden = false;
   if (!response.items?.length) {
     show("このサイトの項目はありません。項目の URL にこのサイトを入れると出てきます");
     return;
