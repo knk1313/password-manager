@@ -131,6 +131,8 @@ public struct CLI {
       pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]
                                              フォルダを作る・変える・消す（autofill off で Chrome に出さない）
       pm trash [restore 項目 | empty]          最近削除した項目を出す / 元に戻す / 全部完全に消す
+      pm history 項目 [--field F] [--reveal]   上書きしたパスワード・トークンなどの前の値を出す（--reveal で値も出す）
+      pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
       pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
@@ -189,6 +191,7 @@ public struct CLI {
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
             case "trash": try cmdTrash(rest)
+            case "history": try cmdHistory(rest)
             case "mv": try cmdMove(rest)
             case "folder": try cmdFolder(rest)
             case "attach": try cmdAttach(rest)
@@ -731,6 +734,53 @@ public struct CLI {
         default:
             throw UsageError(message: "pm trash [restore 項目 | empty]")
         }
+    }
+
+    func cmdHistory(_ args: [String]) throws {
+        if args.first == "restore" {
+            let rest = Array(args.dropFirst())
+            guard rest.count == 2, let number = Int(rest[1]) else { throw UsageError(message: "使い方: pm history restore 項目 番号") }
+            let (session, _) = try unlock()
+            var restored: FieldHistoryEntry?
+            var title = rest[0]
+            try session.modify { contents in
+                let item = try contents.find(rest[0])
+                title = item.title
+                let history = item.valueHistory
+                guard number >= 1, number <= history.count else {
+                    throw UsageError(message: "\(item.title) の履歴は\(history.count)件。番号は pm history \(rest[0]) で確かめる")
+                }
+                let entry = history[number - 1]
+                try contents.update(item.restoring(entry), at: env.now())
+                restored = entry
+            }
+            if let restored {
+                env.writeErr("\(title) の\(restored.displayLabel)を \(CLI.historyDate(restored.replacedAt)) までの値に戻した\n")
+            }
+            return
+        }
+        let parsed = try parseArguments(args, values: ["field"], flags: ["reveal"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "使い方: pm history 項目 [--field F] [--reveal] | restore 項目 番号") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(parsed.positionals[0])
+        let field = parsed.value("field")
+        let reveal = parsed.has("reveal")
+        var shown = 0
+        for (offset, entry) in item.valueHistory.enumerated() {
+            if let field, entry.label.caseInsensitiveCompare(field) != .orderedSame && entry.displayLabel != field { continue }
+            let value = reveal ? entry.value : String(repeating: "•", count: 8)
+            env.writeOut("\(offset + 1)\t\(entry.label)\t\(CLI.historyDate(entry.replacedAt))\t\(value)\n")
+            shown += 1
+        }
+        if shown == 0 { env.writeErr("\(item.title) に前の値はない\n") }
+    }
+
+    static func historyDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 
     func cmdGen(_ args: [String]) throws {

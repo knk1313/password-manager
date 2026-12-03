@@ -14,6 +14,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm mv 項目 フォルダ` | 項目を別のフォルダに移す。`pm add --folder F` で最初から入れ、`pm ls --folder F` で絞る |
 | `pm read pm://フォルダ/項目/フィールド` | フォルダ名を前に付けて項目を指す。同じ名前の項目が別のフォルダにあるときに使う |
 | `pm trash` | 最近削除した項目と、消えるまでの日数を出す（`restore 項目` で戻す、`empty` で全部消す） |
+| `pm history 項目` | 上書きしたトークンやパスワードの前の値を番号付きで出す（値は `--reveal` のときだけ。`--field F` で絞る。`restore 項目 番号` で戻す） |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
 | `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |

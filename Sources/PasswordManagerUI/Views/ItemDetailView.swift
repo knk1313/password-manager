@@ -69,16 +69,8 @@ struct ItemDetailView: View {
                         }
                     }
                 }
-                if !item.passwordHistory.isEmpty {
-                    DisclosureGroup("以前のパスワード（\(item.passwordHistory.count)）") {
-                        ForEach(Array(item.passwordHistory.enumerated()), id: \.offset) { _, entry in
-                            FieldRow(
-                                label: entry.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで",
-                                value: entry.value,
-                                concealed: true
-                            )
-                        }
-                    }
+                if !item.valueHistory.isEmpty {
+                    ValueHistorySection(item: item)
                 }
                 metadata
             }
@@ -697,5 +689,38 @@ struct ItemEditView: View {
         item.tags = tagsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         model.save(item)
         dismiss()
+    }
+}
+
+struct ValueHistorySection: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var pending: FieldHistoryEntry?
+
+    var body: some View {
+        DisclosureGroup("以前の値（\(item.valueHistory.count)）") {
+            ForEach(Array(item.valueHistory.enumerated()), id: \.offset) { _, entry in
+                HStack(alignment: .firstTextBaseline) {
+                    FieldRow(
+                        label: entry.displayLabel + "・" + entry.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで",
+                        value: entry.value,
+                        concealed: true
+                    )
+                    if item.isActive {
+                        Button("戻す") { pending = entry }
+                            .help("この値に戻す（いまの値も履歴に残る）")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "\(pending?.displayLabel ?? "")を前の値に戻しますか？",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { entry in
+            Button("戻す") { model.restoreValue(entry, of: item.id) }
+        } message: { _ in
+            Text("いまの値は「以前の値」に残ります。")
+        }
     }
 }

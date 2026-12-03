@@ -659,6 +659,34 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.out, "")
     }
 
+    func testHistoryShowsAndRestoresOverwrittenTokens() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("set", "GitHub", "token", "--create", answers: [pw], stdin: "dummy-token-1"), 0, h.err)
+        XCTAssertEqual(h.run("history", "GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("前の値はない"), h.err)
+
+        XCTAssertEqual(h.run("set", "GitHub", "token", answers: [pw], stdin: "dummy-token-2"), 0, h.err)
+        XCTAssertEqual(h.run("history", "GitHub", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("1\ttoken\t"), h.out)
+        XCTAssertFalse(h.out.contains("dummy-token-1"))
+        XCTAssertEqual(h.run("history", "GitHub", "--reveal", "--field", "TOKEN", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasSuffix("\tdummy-token-1\n"), h.out)
+        h.run("history", "GitHub", "--field", "password", answers: [pw])
+        XCTAssertEqual(h.out, "")
+
+        XCTAssertEqual(h.run("history", "restore", "GitHub", "1", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "GitHub", "--field", "token", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-token-1")
+        h.run("history", "GitHub", "--reveal", answers: [pw])
+        XCTAssertEqual(h.out.split(separator: "\n").count, 2)
+        XCTAssertTrue(h.out.hasPrefix("1\ttoken\t"), h.out)
+        XCTAssertTrue(h.out.split(separator: "\n")[0].hasSuffix("dummy-token-2"), h.out)
+
+        XCTAssertNotEqual(h.run("history", "restore", "GitHub", "9", answers: [pw]), 0)
+        XCTAssertNotEqual(h.run("history", "restore", "GitHub", answers: [pw]), 0)
+    }
+
     func testPasswd() throws {
         let h = try initialized()
         let newPassword = "dummy-violet-lamp-77"
