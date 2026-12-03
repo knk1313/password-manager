@@ -468,7 +468,6 @@ struct ItemEditView: View {
         .frame(minWidth: 520, idealWidth: 560, minHeight: 560, idealHeight: 640)
     }
 
-    @ViewBuilder
     var signInProvider: Binding<SignInProvider?> {
         Binding(
             get: { draft.signInWith?.provider },
