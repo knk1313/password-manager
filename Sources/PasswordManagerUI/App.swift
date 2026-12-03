@@ -93,6 +93,10 @@ struct VaultCommands: Commands {
                 .disabled(model.phase != .unlocked)
             Button("保管庫を書き出す…") { model.showingExport = true }
                 .disabled(model.phase != .unlocked)
+            Button("認証アプリの QR コードを画面から取り込む") {
+                Task { await model.importOneTimeCodes() }
+            }
+            .disabled(model.phase != .unlocked)
         }
     }
 

@@ -135,6 +135,7 @@ public struct CLI {
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
+      pm otp import [--dry-run]               otpauth:// や認証アプリの書き出し（otpauth-migration://）を標準入力から取り込む
       pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
       pm export --format csv|json [--out F] [--force]
                                              保管庫を平文で書き出す（毎回マスターパスワードを聞く。--out は 0600）
@@ -192,6 +193,7 @@ public struct CLI {
             case "run": return try cmdRun(rest)
             case "plugin": return try cmdPlugin(rest)
             case "scan": try cmdScan(rest)
+            case "otp": try cmdOTP(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
             case "backup": try cmdBackup(rest)
@@ -614,6 +616,44 @@ public struct CLI {
             if options.kind == .memorable { options.wordCount = length } else { options.length = length }
         }
         env.writeOut(PasswordGenerator.generate(options) + "\n")
+    }
+
+    func cmdOTP(_ args: [String]) throws {
+        guard args.first == "import" else { throw UsageError(message: "pm otp import [--dry-run]（URI は標準入力で渡す）") }
+        let parsed = try parseArguments(Array(args.dropFirst()), flags: ["dry-run"])
+        guard parsed.positionals.isEmpty else {
+            throw UsageError(message: "URI は引数でなく標準入力で渡す（シェルの履歴に残さないため）")
+        }
+        let text: String
+        if env.stdinIsTTY {
+            text = try env.prompt("otpauth:// か otpauth-migration:// の URI: ")
+        } else {
+            let data = env.readStdin()
+            guard data.count <= OneTimeImport.maxTextBytes else { throw UsageError(message: "標準入力が大きすぎる") }
+            text = String(decoding: data, as: UTF8.self)
+        }
+        let scan = try OneTimeImport.scan([text])
+        for account in scan.accounts {
+            env.writeOut("\(account.displayName)\t\(account.name)\n")
+        }
+        if scan.skipped > 0 {
+            env.writeErr("\(scan.skipped) 件は取り込めない形（カウンター式か、対応していないハッシュ）なので飛ばした\n")
+        }
+        if parsed.has("dry-run") {
+            env.writeErr("\(scan.accounts.count) 件見つかった（取り込んでいない）\n")
+            return
+        }
+        let (session, _) = try unlock()
+        var summary = OneTimeImportSummary()
+        try session.modify { contents in
+            summary = try contents.importOneTimeCodes(scan.accounts, at: env.now())
+        }
+        let parts = [
+            summary.attached.isEmpty ? nil : "既存の項目に入れた: \(summary.attached.joined(separator: "、"))",
+            summary.created.isEmpty ? nil : "新しく作った: \(summary.created.joined(separator: "、"))",
+            summary.unchanged.isEmpty ? nil : "もう入っていた: \(summary.unchanged.joined(separator: "、"))",
+        ].compactMap { $0 }
+        env.writeErr(parts.joined(separator: "\n") + "\n")
     }
 
     func cmdScan(_ args: [String]) throws {
