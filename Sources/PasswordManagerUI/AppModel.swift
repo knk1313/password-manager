@@ -598,6 +598,23 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func setWatchtowerIgnored(_ id: UUID, _ kind: WatchtowerIssue, _ ignored: Bool) {
+        mutate { contents in
+            guard var item = contents.item(id: id) else { return }
+            item.watchtowerIgnored.removeAll { $0 == kind }
+            if ignored { item.watchtowerIgnored.append(kind) }
+            try contents.update(item)
+        }
+    }
+
+    public func clearWatchtowerIgnores(_ id: UUID) {
+        mutate { contents in
+            guard var item = contents.item(id: id), !item.watchtowerIgnored.isEmpty else { return }
+            item.watchtowerIgnored = []
+            try contents.update(item)
+        }
+    }
+
     public func setArchived(_ id: UUID, _ archived: Bool) {
         mutate { try $0.setArchived(id, archived) }
         if selectedItemID == id { selectedItemID = nil }

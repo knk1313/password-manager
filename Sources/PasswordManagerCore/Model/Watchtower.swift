@@ -13,21 +13,91 @@ public struct WatchtowerReport: Equatable, Sendable {
     public var breachedSites: [UUID] = []
     public var siteBreach: [UUID: SiteBreach] = [:]
 
+    public var ignored: [UUID: [WatchtowerIssue]] = [:]
+
     public var issueCount: Int {
         Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised + expired + expiringSoon + twoFactorAvailable + breachedSites).count
     }
 
-    public func issues(for id: UUID) -> [String] {
-        var out: [String] = []
-        if expired.contains(id) { out.append("期限切れ" + (expiryText[id].map { "（\($0)）" } ?? "")) }
-        if expiringSoon.contains(id) { out.append("期限が近い" + (expiryText[id].map { "（\($0)）" } ?? "")) }
-        if compromised.contains(id) { out.append("漏えいしたパスワード") }
-        if let breach = siteBreach[id] { out.append("漏えいのあとで変えていない（\(breach.domain)、\(breach.dateText)）") }
-        if reused.contains(where: { $0.contains(id) }) { out.append("使い回し") }
-        if weak.contains(id) { out.append("弱いパスワード") }
-        if unsecuredWebsites.contains(id) { out.append("http のサイト") }
-        if let site = twoFactorSite[id] { out.append("2段階認証を使える（\(site)）") }
+    public var ignoredCount: Int { ignored.count }
+
+    public func findings(for id: UUID) -> [WatchtowerFinding] {
+        var out: [WatchtowerFinding] = []
+        if expired.contains(id) { out.append(WatchtowerFinding(.expired, "期限切れ" + (expiryText[id].map { "（\($0)）" } ?? ""))) }
+        if expiringSoon.contains(id) { out.append(WatchtowerFinding(.expiring, "期限が近い" + (expiryText[id].map { "（\($0)）" } ?? ""))) }
+        if compromised.contains(id) { out.append(WatchtowerFinding(.compromised, "漏えいしたパスワード")) }
+        if let breach = siteBreach[id] {
+            out.append(WatchtowerFinding(.breachedSite, "漏えいのあとで変えていない（\(breach.domain)、\(breach.dateText)）"))
+        }
+        if reused.contains(where: { $0.contains(id) }) { out.append(WatchtowerFinding(.reused, "使い回し")) }
+        if weak.contains(id) { out.append(WatchtowerFinding(.weak, "弱いパスワード")) }
+        if unsecuredWebsites.contains(id) { out.append(WatchtowerFinding(.http, "http のサイト")) }
+        if let site = twoFactorSite[id] { out.append(WatchtowerFinding(.twoFactor, "2段階認証を使える（\(site)）")) }
         return out
+    }
+
+    public func issues(for id: UUID) -> [String] {
+        findings(for: id).map(\.text)
+    }
+
+    mutating func drop(_ ids: [UUID], kind: WatchtowerIssue, ignoredBy items: [UUID: Item]) -> [UUID] {
+        ids.filter { id in
+            guard let item = items[id], item.watchtowerIgnored.contains(kind) else { return true }
+            ignored[id, default: []].append(kind)
+            return false
+        }
+    }
+
+    mutating func applyIgnores(_ items: [UUID: Item]) {
+        expired = drop(expired, kind: .expired, ignoredBy: items)
+        expiringSoon = drop(expiringSoon, kind: .expiring, ignoredBy: items)
+        compromised = drop(compromised, kind: .compromised, ignoredBy: items)
+        breachedSites = drop(breachedSites, kind: .breachedSite, ignoredBy: items)
+        let reusedIDs: [UUID] = reused.flatMap { $0 }
+        let keptReused = Set(drop(reusedIDs, kind: .reused, ignoredBy: items))
+        reused = reused.map { group in group.filter { keptReused.contains($0) } }.filter { !$0.isEmpty }
+        weak = drop(weak, kind: .weak, ignoredBy: items)
+        unsecuredWebsites = drop(unsecuredWebsites, kind: .http, ignoredBy: items)
+        twoFactorAvailable = drop(twoFactorAvailable, kind: .twoFactor, ignoredBy: items)
+        for id in ignored.keys {
+            if !breachedSites.contains(id) { siteBreach[id] = nil }
+            if !twoFactorAvailable.contains(id) { twoFactorSite[id] = nil }
+            if !expired.contains(id) && !expiringSoon.contains(id) { expiryText[id] = nil }
+        }
+    }
+}
+
+public enum WatchtowerIssue: String, Codable, CaseIterable, Sendable {
+    case expired
+    case expiring
+    case compromised
+    case breachedSite = "breached-site"
+    case reused
+    case weak
+    case http
+    case twoFactor = "2fa"
+
+    public var label: String {
+        switch self {
+        case .expired: return "期限切れ"
+        case .expiring: return "期限が近い"
+        case .compromised: return "漏えいしたパスワード"
+        case .breachedSite: return "漏えいしたサイト"
+        case .reused: return "使い回し"
+        case .weak: return "弱いパスワード"
+        case .http: return "http のサイト"
+        case .twoFactor: return "2段階認証"
+        }
+    }
+}
+
+public struct WatchtowerFinding: Equatable, Sendable {
+    public var kind: WatchtowerIssue
+    public var text: String
+
+    public init(_ kind: WatchtowerIssue, _ text: String) {
+        self.kind = kind
+        self.text = text
     }
 }
 
@@ -84,6 +154,11 @@ public enum Watchtower {
                 report.siteBreach[item.id] = breach
             }
         }
+        var byID: [UUID: Item] = [:]
+        for item in active where !item.watchtowerIgnored.isEmpty {
+            byID[item.id] = item
+        }
+        if !byID.isEmpty { report.applyIgnores(byID) }
         return report
     }
 }

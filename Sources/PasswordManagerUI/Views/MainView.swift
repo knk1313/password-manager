@@ -332,6 +332,11 @@ struct WatchtowerSummary: View {
                 summary("2段階", report.twoFactorAvailable.count)
                 summary("サイト", report.breachedSites.count)
             }
+            if report.ignoredCount > 0 {
+                Text("ほかに \(report.ignoredCount)件の項目で警告を無視している。項目を開くと戻せる")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 switch model.breachCheck {
                 case .notRun:

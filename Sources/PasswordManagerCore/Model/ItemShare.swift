@@ -58,6 +58,7 @@ public enum ItemShare {
         copy.passwordHistory = []
         copy.fieldHistory = []
         copy.relatedIDs = []
+        copy.watchtowerIgnored = []
         copy.folderID = nil
         copy.deletedAt = nil
         copy.archivedAt = nil

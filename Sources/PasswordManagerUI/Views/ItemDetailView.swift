@@ -10,7 +10,7 @@ struct ItemDetailView: View {
     @State var confirmingDelete = false
 
     var body: some View {
-        let issues = model.watchtower.issues(for: item.id)
+        let findings = model.watchtower.findings(for: item.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
@@ -18,9 +18,31 @@ struct ItemDetailView: View {
                     Label("\(deletedAt.formatted(date: .abbreviated, time: .shortened)) に削除した。\(purgeDate.formatted(date: .abbreviated, time: .omitted)) に完全に消える。", systemImage: "trash")
                         .foregroundStyle(.secondary)
                 }
-                if !issues.isEmpty {
-                    Label(issues.joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
-                        .foregroundStyle(.orange)
+                if !findings.isEmpty {
+                    HStack(spacing: 8) {
+                        Label(findings.map(\.text).joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        Menu("無視する") {
+                            ForEach(findings, id: \.kind) { finding in
+                                Button("「\(finding.kind.label)」を出さない") {
+                                    model.setWatchtowerIgnored(item.id, finding.kind, true)
+                                }
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("直せない警告を、この項目だけ Watchtower に出さない")
+                    }
+                }
+                if !item.watchtowerIgnored.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("無視している警告: \(item.watchtowerIgnored.map(\.label).joined(separator: "・"))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("戻す") { model.clearWatchtowerIgnores(item.id) }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
                 }
                 if let breach = model.watchtower.siteBreach[item.id] {
                     HStack(spacing: 8) {
