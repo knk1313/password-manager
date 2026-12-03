@@ -31,6 +31,8 @@ final class VaultLocationTests: XCTestCase {
     func testMovingCopiesTheVaultAndPointsToIt() throws {
         let (session, key) = try makeSession()
         try store.makeSnapshot(at: Date(timeIntervalSince1970: 0))
+        let snapshotCount = store.snapshots().count
+        XCTAssertGreaterThanOrEqual(snapshotCount, 1)
         let cloud = directory.appendingPathComponent("cloud", isDirectory: true)
 
         let moved = try store.relocated(to: cloud)
@@ -40,7 +42,7 @@ final class VaultLocationTests: XCTestCase {
         XCTAssertFalse(store.exists)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.backupURL.path))
         XCTAssertTrue(store.snapshots().isEmpty)
-        XCTAssertEqual(moved.snapshots().count, 1)
+        XCTAssertEqual(moved.snapshots().count, snapshotCount)
         XCTAssertEqual(VaultLocation.read(support.appendingPathComponent(VaultLocation.fileName))?.path, moved.url.standardizedFileURL.path)
         let attributes = try FileManager.default.attributesOfItem(atPath: moved.url.path)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
