@@ -808,6 +808,26 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("gen", "history", "9", answers: [pw]), 0)
     }
 
+    func testImport1PUXDryRunThenIntoFolders() throws {
+        let h = try initialized()
+        let export = """
+        {"accounts":[{"attrs":{},"vaults":[{"attrs":{"name":"Work","type":"U"},"items":[{"categoryUuid":"001","favIndex":0,"createdAt":1700000000,"updatedAt":1700000000,"state":"active",\
+        "details":{"loginFields":[{"designation":"username","value":"dummy-user"},{"designation":"password","value":"dummy-1pux-pass"}]},\
+        "overview":{"title":"Dummy Work","url":"https://dummy-work.test"}}]}]}]}
+        """
+        h.dataFiles["dummy.1pux"] = Data(export.utf8)
+        XCTAssertEqual(h.run("import-1pux", "dummy.1pux", "--dry-run"), 0, h.err)
+        XCTAssertEqual(h.out, "login\tWork\tDummy Work\tdummy-user\n")
+        XCTAssertEqual(h.run("import-1pux", "dummy.1pux", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("1件を取り込んだ"), h.err)
+        h.run("get", "Work/Dummy Work", answers: [pw])
+        XCTAssertEqual(h.out, "dummy-1pux-pass")
+        XCTAssertEqual(h.run("import-1pux", "dummy.1pux", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("同じ項目 1件"), h.err)
+        h.dataFiles["bad.1pux"] = Data("dummy".utf8)
+        XCTAssertNotEqual(h.run("import-1pux", "bad.1pux", "--dry-run"), 0)
+    }
+
     func testShareFileOpensWithThePassphraseOnly() throws {
         let h = try initialized()
         h.run("add", "Dummy Shop", "--category", "password", answers: [pw], stdin: "dummy-shared-pass\n")

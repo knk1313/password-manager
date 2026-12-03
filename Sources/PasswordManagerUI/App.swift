@@ -110,6 +110,8 @@ struct VaultCommands: Commands {
         CommandGroup(after: .importExport) {
             Button("パスワードを CSV から読み込む…") { chooseCSV() }
                 .disabled(model.phase != .unlocked)
+            Button("1Password から読み込む…") { choose1PUX() }
+                .disabled(model.phase != .unlocked)
             Button("保管庫を書き出す…") { model.showingExport = true }
                 .disabled(model.phase != .unlocked)
             Button("共有ファイルを開く…") { model.showingReceiveShare = true }
@@ -118,6 +120,16 @@ struct VaultCommands: Commands {
                 Task { await model.importOneTimeCodes() }
             }
             .disabled(model.phase != .unlocked)
+        }
+    }
+
+    func choose1PUX() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: OnePUXImporter.fileExtension) ?? .data]
+        panel.allowsMultipleSelection = false
+        panel.message = "1Password の「書き出す」で 1PUX を選んで作ったファイルを選ぶ"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.import1PUX(from: url)
         }
     }
 

@@ -705,6 +705,24 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func import1PUX(from url: URL) {
+        guard phase == .unlocked else { return }
+        do {
+            let result = try OnePUXImporter.importItems(from: Data(contentsOf: url))
+            var counts: (added: Int, duplicates: Int, skippedFiles: [String]) = (0, 0, [])
+            let date = now()
+            mutate { contents in
+                counts = try OnePUXImporter.merge(result.items, into: &contents, at: date)
+            }
+            guard errorMessage == nil else { return }
+            let files = result.skippedFiles + counts.skippedFiles
+            let fileNote = files.isEmpty ? "" : "入れられなかったファイル（\(files.joined(separator: "、"))）は 1Password から別に保存してください。"
+            importMessage = "\(counts.added)件を取り込みました（同じ項目 \(counts.duplicates)件は飛ばしました）。\(fileNote)\(url.lastPathComponent) にはパスワードが平文で入っているので、ゴミ箱に入れて空にしてください。"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     public func scanOneTimeCode(for draft: Item, texts: [String]? = nil) async throws -> OneTimeAccount {
         let found: [String]
         if let texts {
