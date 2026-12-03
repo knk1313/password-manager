@@ -33,6 +33,7 @@ cp dist/pm /usr/local/bin/pm
 - Watchtower で、弱い・使い回し・`http://` のパスワードを見つける。「漏えいを確認」を押すと、パスワードのハッシュの先頭5文字だけを Have I Been Pwned に送って照合する
 - 「ファイル > パスワードを CSV から読み込む」で、1Password・Apple パスワード・Chrome・Bitwarden・Firefox から書き出した CSV を取り込む。取り込んだあとは CSV を消す
 - メニューバーの鍵アイコンから、クイックアクセスとパスワードの生成を使える
+- 「設定 > セキュリティ > pm コマンドからこのアプリの保管庫を使う」を入れると、アプリが開いている間は `pm get`・`pm read`・`pm run` がマスターパスワードを聞かない。ターミナルごとに最初の1回だけ Touch ID かログインパスワードで許可する
 
 アプリと `pm` は同じ保管庫とキーチェーンの Secret Key を使う。アプリを作り直すと、キーチェーンの読み出しを許すかをもう一度聞かれる。
 
@@ -93,4 +94,4 @@ pbpaste | pm set myapp GITHUB_TOKEN --create
 | `pm secret-key` | Secret Key を表示する |
 | `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
 
-保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。
+保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。アプリに頼まずに毎回マスターパスワードで開くときは `PM_NO_AGENT=1` を付ける。

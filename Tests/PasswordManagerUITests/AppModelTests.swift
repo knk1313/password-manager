@@ -407,3 +407,15 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
 }
+
+final class AutoTypeTests: XCTestCase {
+    func testStepsTypeUsernameTabPassword() {
+        XCTAssertEqual(
+            AutoType.steps(for: Item(category: .login, title: "Dummy", username: "dummy", password: "dummy-pass-9")),
+            [.text("dummy"), .tab, .text("dummy-pass-9")]
+        )
+        XCTAssertEqual(AutoType.steps(for: Item(category: .password, title: "Dummy", password: "dummy-pass-9")), [.text("dummy-pass-9")])
+        XCTAssertEqual(AutoType.steps(for: Item(category: .login, title: "Dummy", username: "dummy")), [.text("dummy")])
+        XCTAssertEqual(AutoType.steps(for: Item(category: .secureNote, title: "Dummy")), [])
+    }
+}

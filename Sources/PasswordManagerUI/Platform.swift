@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import LocalAuthentication
@@ -135,5 +136,61 @@ public final class GlobalHotKey {
     deinit {
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         if let handlerRef { RemoveEventHandler(handlerRef) }
+    }
+}
+
+public enum AutoTypeStep: Equatable, Sendable {
+    case text(String)
+    case tab
+}
+
+public enum AutoType {
+    public static func steps(for item: Item) -> [AutoTypeStep] {
+        switch (item.username.isEmpty, item.password.isEmpty) {
+        case (false, false): return [.text(item.username), .tab, .text(item.password)]
+        case (true, false): return [.text(item.password)]
+        case (false, true): return [.text(item.username)]
+        case (true, true): return []
+        }
+    }
+
+    public static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    public static func askForTrust() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    public static func type(_ steps: [AutoTypeStep], into pid: pid_t, completion: @escaping @Sendable (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let source = CGEventSource(stateID: .hidSystemState)
+            for step in steps {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                    completion(false)
+                    return
+                }
+                switch step {
+                case .tab:
+                    press(source: source, key: CGKeyCode(kVK_Tab), text: nil)
+                case .text(let text):
+                    for character in text {
+                        press(source: source, key: 0, text: String(character))
+                    }
+                }
+            }
+            completion(true)
+        }
+    }
+
+    static func press(source: CGEventSource?, key: CGKeyCode, text: String?) {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
+            if let text {
+                let units = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+            event.flags = []
+            event.post(tap: .cghidEventTap)
+            usleep(6_000)
+        }
     }
 }

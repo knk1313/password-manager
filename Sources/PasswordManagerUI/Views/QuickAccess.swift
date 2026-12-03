@@ -11,6 +11,7 @@ final class QuickAccessPanel: NSPanel {
 final class QuickAccessController {
     let model: AppModel
     private var panel: QuickAccessPanel?
+    private var target: NSRunningApplication?
 
     init(model: AppModel) {
         self.model = model
@@ -27,8 +28,17 @@ final class QuickAccessController {
     func show() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        target = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         panel.contentView = NSHostingView(
-            rootView: QuickAccessView(close: { [weak self] in self?.close() }).environmentObject(model)
+            rootView: QuickAccessView(
+                close: { [weak self] in self?.close() },
+                targetName: target?.localizedName,
+                fill: { [weak self] item in
+                    guard let self else { return "入力できませんでした" }
+                    return self.fill(item)
+                }
+            ).environmentObject(model)
         )
         panel.center()
         if let frame = panel.screen?.visibleFrame {
@@ -41,6 +51,24 @@ final class QuickAccessController {
     func close() {
         panel?.orderOut(nil)
         panel?.contentView = nil
+    }
+
+    func fill(_ item: Item) -> String? {
+        guard let target, !target.isTerminated else { return "入力先のアプリがありません" }
+        let steps = AutoType.steps(for: item)
+        guard !steps.isEmpty else { return "ユーザー名もパスワードもありません" }
+        guard AutoType.isTrusted else {
+            AutoType.askForTrust()
+            return "システム設定の「アクセシビリティ」で Password Manager を許可してから、もう一度押してください"
+        }
+        close()
+        NSApp.hide(nil)
+        _ = target.activate()
+        let pid = target.processIdentifier
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            AutoType.type(steps, into: pid) { _ in }
+        }
+        return nil
     }
 
     func makePanel() -> QuickAccessPanel {
@@ -67,6 +95,8 @@ final class QuickAccessController {
 struct QuickAccessView: View {
     @EnvironmentObject var model: AppModel
     let close: () -> Void
+    var targetName: String? = nil
+    var fill: (Item) -> String? = { _ in nil }
     @State var query = ""
     @State var selection = 0
     @State var copiedMessage: String?
@@ -135,6 +165,9 @@ struct QuickAccessView: View {
                     Text("↩ パスワード").foregroundStyle(.secondary)
                     Text("⇧↩ ユーザー名").foregroundStyle(.secondary)
                     Text("⌥↩ ワンタイム").foregroundStyle(.secondary)
+                    if let targetName {
+                        Text("⌘↩ \(targetName) に入力").foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Text("esc 閉じる").foregroundStyle(.secondary)
@@ -148,7 +181,11 @@ struct QuickAccessView: View {
 
     func submit() {
         let flags = NSEvent.modifierFlags
-        if flags.contains(.shift) {
+        if flags.contains(.command) {
+            if let item = current, let problem = fill(item) {
+                copiedMessage = problem
+            }
+        } else if flags.contains(.shift) {
             copy(\.username, label: "ユーザー名")
         } else if flags.contains(.option) {
             copyOneTimeCode()

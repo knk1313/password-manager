@@ -50,6 +50,11 @@ public struct AgentResponse: Codable, Equatable, Sendable {
 public struct AgentPeer: Equatable, Sendable {
     public var uid: uid_t
     public var pid: pid_t
+
+    public init(uid: uid_t, pid: pid_t) {
+        self.uid = uid
+        self.pid = pid
+    }
 }
 
 public enum AgentError: Error, Equatable, LocalizedError {
