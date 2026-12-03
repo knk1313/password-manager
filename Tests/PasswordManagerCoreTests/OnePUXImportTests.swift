@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 
 final class OnePUXImportTests: XCTestCase {
-    static let exportZip = [
+    static let exportZipParts: [String] = [
         "UEsDBBQAAAAAAPWVg11wZJ5vVgAAAFYAAAARAAAAZXhwb3J0LmF0dHJpYnV0ZXN7InZlcnNpb24iOiAzLCAiZGVzY3JpcHRpb24i",
         "OiAiMVBhc3N3b3JkIFVuZW5jcnlwdGVkIEV4cG9ydCIsICJjcmVhdGVkQXQiOiAxNzAwMDAwMDAwfVBLAwQUAAAACAD1lYNdW+03",
         "m/wCAAAdCQAACwAAAGV4cG9ydC5kYXRhtVVdT9swFP0rlZ9baFJga6Vp6igTbAOi0YqhqZpc+9JaJHbkOKEd6n/ftZ3Qpi1Fk4An",
@@ -21,14 +21,22 @@ final class OnePUXImportTests: XCTestCase {
         "gAEAAAAAZXhwb3J0LmF0dHJpYnV0ZXNQSwECFAMUAAAACAD1lYNdW+03m/wCAAAdCQAACwAAAAAAAAAAAAAAgAGFAAAAZXhwb3J0",
         "LmRhdGFQSwECFAMUAAAAAAD1lYNdQ0aSiw8AAAAPAAAAGwAAAAAAAAAAAAAAgAGqAwAAZmlsZXMvZHVtbXlkb2NpZF9fZHVtbXku",
         "dHh0UEsFBgAAAAADAAMAwQAAAPIDAAAAAA==",
-    ].joined()
+    ]
 
-    static let words = ["dummy", "kettle", "orange", "vault", "token", "pass", "alpha", "beta"]
+    static let exportZip: String = exportZipParts.joined()
+
+    static let words: [String] = ["dummy", "kettle", "orange", "vault", "token", "pass", "alpha", "beta"]
 
     func testInflateStoredFixedAndDynamicBlocks() throws {
         XCTAssertEqual(try Inflate.raw(Data(base64Encoded: "AQwA8/9kdW1teSBzdG9yZWQ=")!, limit: 100), Data("dummy stored".utf8))
         XCTAssertEqual(try Inflate.raw(Data(base64Encoded: "SynNza3UTcusSE3RTUGwAQ==")!, limit: 100), Data("dummy-fixed-dummy-fixed".utf8))
-        let expected = (0..<300).map { OnePUXImportTests.words[($0 * $0 * 7 + $0 * 3 + $0 / 5) % 8] }.joined(separator: " ")
+        var picked: [String] = []
+        for index in 0..<300 {
+            let square: Int = index * index * 7
+            let position: Int = (square + index * 3 + index / 5) % 8
+            picked.append(OnePUXImportTests.words[position])
+        }
+        let expected = picked.joined(separator: " ")
         let dynamic = Data(base64Encoded: "7Y1LCsAwCESv4tUsSgsxHxoT6O0Laq/QlZsRh3k8WrU+0G9sJ3+HrNNeuMHBih4D54TCqsKwcYnGIiCUcWGgnkb50lgL/ymtaU1rWtOa1n+sLw==")!
         XCTAssertEqual(try Inflate.raw(dynamic, limit: 10_000), Data(expected.utf8))
         XCTAssertThrowsError(try Inflate.raw(dynamic, limit: 100)) { XCTAssertEqual($0 as? InflateError, .tooLarge) }
