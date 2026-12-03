@@ -142,7 +142,7 @@ public struct CLI {
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
       pm detach 項目 名前                      項目からファイルを外す
       pm file 項目 [名前] [--out パス] [--force] 項目のファイルを出す（--out は 0600 で書く）
-      pm gen [--length N] [--no-symbols] [--memorable] [--pin] [--remember [--site URL]]
+      pm gen [--length N] [--no-symbols] [--memorable] [--pin] [--rules "決まり"] [--remember [--site URL]]
                                              パスワードを作って出す（--remember で作った履歴に残す）
       pm gen history [--reveal] | 番号 | rm 番号 | clear
                                              作ったパスワードの履歴（30日・50件まで）を出す、消す
@@ -929,10 +929,29 @@ public struct CLI {
 
     func cmdGen(_ args: [String]) throws {
         if args.first == "history" { return try cmdGenHistory(Array(args.dropFirst())) }
-        let parsed = try parseArguments(args, values: ["length", "site"], flags: ["no-symbols", "memorable", "pin", "remember"])
+        let parsed = try parseArguments(args, values: ["length", "site", "rules"], flags: ["no-symbols", "memorable", "pin", "remember"])
         guard parsed.positionals.isEmpty else { throw UsageError(message: "gen は引数を取らない") }
         if parsed.value("site") != nil && !parsed.has("remember") {
             throw UsageError(message: "--site は --remember と一緒に使う")
+        }
+        if let text = parsed.value("rules") {
+            if parsed.has("memorable") || parsed.has("pin") || parsed.has("no-symbols") {
+                throw UsageError(message: "--rules は --memorable・--pin・--no-symbols と一緒に使えない")
+            }
+            var requested: Int?
+            if let lengthText = parsed.value("length") {
+                guard let length = Int(lengthText) else { throw UsageError(message: "--length は数にする") }
+                requested = length
+            }
+            let value: String
+            do {
+                value = try PasswordRules(parsing: text).generate(length: requested)
+            } catch let error as PasswordRulesError {
+                throw UsageError(message: error.description)
+            }
+            try rememberIfAsked(value, parsed)
+            env.writeOut(value + "\n")
+            return
         }
         var options = GeneratorOptions()
         if parsed.has("memorable") { options.kind = .memorable }
@@ -943,12 +962,15 @@ public struct CLI {
             if options.kind == .memorable { options.wordCount = length } else { options.length = length }
         }
         let value = PasswordGenerator.generate(options)
-        if parsed.has("remember") {
-            let (session, _) = try unlock()
-            let now = env.now()
-            try session.modify { $0.rememberGenerated(value, site: parsed.value("site"), now: now) }
-        }
+        try rememberIfAsked(value, parsed)
         env.writeOut(value + "\n")
+    }
+
+    func rememberIfAsked(_ value: String, _ parsed: ParsedArguments) throws {
+        guard parsed.has("remember") else { return }
+        let (session, _) = try unlock()
+        let now = env.now()
+        try session.modify { $0.rememberGenerated(value, site: parsed.value("site"), now: now) }
     }
 
     func cmdGenHistory(_ args: [String]) throws {

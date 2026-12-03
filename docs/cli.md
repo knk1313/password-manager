@@ -31,6 +31,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm vault` | 保管庫の場所を出す。`pm vault move フォルダ` で iCloud Drive などに移し、別の Mac では `pm vault use ファイル` で指す。[sync.md](sync.md) |
 | `pm watchtower` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。2段階認証と漏えいしたサイトは、アプリで取った一覧を使う（ネットには出ない） |
+| `pm gen --rules "決まり" [--length N]` | サイトの決まり（Apple の `passwordrules` の書き方）に合うパスワードを作る。`required`・`allowed`・`minlength`・`maxlength`・`max-consecutive` を読む |
 | `pm gen ... --remember [--site URL]` | 作ったパスワードを出し、保管庫の履歴にも残す（30日・50件まで） |
 | `pm gen history [--reveal]` | 作ったパスワードの履歴を `番号\t日時\t保存済みか\tサイト\t値` で出す。値は `--reveal` のときだけ出す。`pm gen history 番号` でその値を出し、`rm 番号` で消し、`clear` で空にする |
 | `pm share 項目 --out FILE [--days N] [--no-files]` | 項目を合言葉で暗号化した共有ファイルにし、合言葉を標準出力に出す。N 日（既定7、1〜30）を過ぎると開けない |

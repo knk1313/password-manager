@@ -1,4 +1,5 @@
-import { fillForm, fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
+import { fillForm, fillNewPassword, fillPage, readLogin } from "./fill.js";
+import { generateWithRules, parsePasswordRules } from "./rules.js";
 
 const HOST = "com.knk1313.password_manager";
 const site = document.getElementById("site");
@@ -83,10 +84,16 @@ async function saveTyped(tab) {
 
 async function generate(tab) {
   const origin = new URL(tab.url).origin;
-  const password = generatePassword();
-  const check = await run(tab, fillNewPassword, [origin, password, true]);
+  const check = await run(tab, fillNewPassword, [origin, "", true]);
   if (!check || check.reason) {
     show(check?.reason === "origin" ? "ページが変わったので入れませんでした" : "パスワード欄が見つかりませんでした");
+    return;
+  }
+  let password;
+  try {
+    password = generateWithRules(parsePasswordRules(check.rules), check);
+  } catch (error) {
+    show(`${error.message}。pm gen --rules で決まりを変えて作ってください`);
     return;
   }
   show("新しいパスワードを保存しています…");

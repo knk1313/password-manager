@@ -20,7 +20,7 @@ jobs:
       - run: swift --version
       - run: swift build
       - run: swift test
-      - run: node --test extensions/chrome/fill.test.mjs extensions/chrome/passkey.test.mjs extensions/chrome/shortcut.test.mjs
+      - run: node --test extensions/chrome/fill.test.mjs extensions/chrome/passkey.test.mjs extensions/chrome/shortcut.test.mjs extensions/chrome/rules.test.mjs
       - run: |
           d="$(mktemp -d)" && touch "$d/pm" && chmod +x "$d/pm"
           PM_CHROME_HOST_DIR="$d/hosts" scripts/install-chrome-host.sh "$d/pm"

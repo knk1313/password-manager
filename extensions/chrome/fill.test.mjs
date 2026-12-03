@@ -152,10 +152,25 @@ test("印のない登録画面ではパスワード欄すべてに入れ、試�
     filled: 0,
     username: "dummy-user@example.com",
     reason: null,
+    rules: "",
+    minLength: -1,
+    maxLength: -1,
   });
   assert.equal(password.value, "");
   assert.equal(fillNewPassword("https://login.example.com", "dummy-new-pass", false).filled, 2);
   assert.equal(confirm.value, "dummy-new-pass");
+});
+
+test("試すときは、パスワード欄の passwordrules と長さの上限を返す", () => {
+  const field = new FakeInput({ type: "password", autocomplete: "new-password" });
+  field.maxLength = 16;
+  field.minLength = 8;
+  field.getAttribute = (name) => (name === "passwordrules" ? "required: digit; maxlength: 12" : null);
+  page([field]);
+  const check = fillNewPassword("https://login.example.com", "", true);
+  assert.equal(check.rules, "required: digit; maxlength: 12");
+  assert.equal(check.maxLength, 16);
+  assert.equal(check.minLength, 8);
 });
 
 test("新しいパスワードを入れる欄がない・origin が違うときは入れない", () => {

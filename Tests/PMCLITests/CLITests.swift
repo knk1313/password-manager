@@ -406,6 +406,18 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.out.count, 7)
     }
 
+    func testGenerateFollowsSiteRules() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("gen", "--rules", "required: digit; maxlength: 6"), 0, h.err)
+        let pin: String = h.out.trimmingCharacters(in: .newlines)
+        XCTAssertEqual(pin.count, 6)
+        XCTAssertTrue(pin.allSatisfy { $0.isNumber })
+        XCTAssertEqual(h.run("gen", "--rules", "required: emoji"), 2)
+        XCTAssertTrue(h.err.contains("決まりが読めない"), h.err)
+        XCTAssertEqual(h.run("gen", "--rules", "minlength: 20; maxlength: 10"), 2)
+        XCTAssertEqual(h.run("gen", "--rules", "required: lower", "--pin"), 2)
+    }
+
     func testSetCreateAndRead() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("set", "Tokens", "GITHUB_TOKEN", answers: [pw], stdin: "dummy-token"), 1)
