@@ -901,6 +901,22 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(h.out.contains("Dummy Kiosk\t弱いパスワード"), h.out)
     }
 
+    func testAutofillShowsAndChangesTheBehavior() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Shop", "--category", "login", answers: [pw], stdin: "dummy-pass-1\n")
+        XCTAssertEqual(h.run("autofill", "Dummy Shop", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("anywhere\t"), h.out)
+        XCTAssertEqual(h.run("autofill", "Dummy Shop", "host", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("このホストだけで入力する"), h.err)
+        XCTAssertEqual(h.run("autofill", "Dummy Shop", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("host\t"), h.out)
+        XCTAssertEqual(h.run("autofill", "Dummy Shop", "NEVER", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("autofill", "Dummy Shop", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("never\t"), h.out)
+        XCTAssertEqual(h.run("autofill", "Dummy Shop", "dummy-mode"), 2)
+        XCTAssertEqual(h.run("autofill"), 2)
+    }
+
     func testEmergencyKitWritesTheSecretKey() throws {
         let h = try initialized()
         let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))

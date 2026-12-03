@@ -320,7 +320,7 @@ extension VaultContents {
         }
         let (passkey, credential) = try WebAuthn.register(request, pageURL: pageURL, at: date)
         let userName = passkey.userName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidates = URLMatcher.items(in: self, for: site.origin).filter {
+        let candidates = URLMatcher.items(in: self, for: site.origin, forFilling: false).filter {
             $0.category == .login && $0.passkey == nil && !userName.isEmpty && $0.username.caseInsensitiveCompare(userName) == .orderedSame
         }
         if var item = candidates.first {

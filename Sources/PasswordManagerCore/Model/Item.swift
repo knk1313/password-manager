@@ -122,6 +122,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var fieldHistory: [FieldHistoryEntry]
     public var relatedIDs: [UUID]
     public var watchtowerIgnored: [WatchtowerIssue]
+    public var autofill: AutofillBehavior
 
     public static let maxHistory = 20
 
@@ -150,7 +151,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         folderID: UUID? = nil,
         fieldHistory: [FieldHistoryEntry] = [],
         relatedIDs: [UUID] = [],
-        watchtowerIgnored: [WatchtowerIssue] = []
+        watchtowerIgnored: [WatchtowerIssue] = [],
+        autofill: AutofillBehavior = .anywhere
     ) {
         self.id = id
         self.category = category
@@ -177,6 +179,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.fieldHistory = fieldHistory
         self.relatedIDs = relatedIDs
         self.watchtowerIgnored = watchtowerIgnored
+        self.autofill = autofill
     }
 
     public init(from decoder: Decoder) throws {
@@ -207,6 +210,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         relatedIDs = try container.decodeIfPresent([UUID].self, forKey: .relatedIDs) ?? []
         let ignored = try container.decodeIfPresent([String].self, forKey: .watchtowerIgnored) ?? []
         watchtowerIgnored = ignored.compactMap(WatchtowerIssue.init(rawValue:))
+        let behavior = try container.decodeIfPresent(String.self, forKey: .autofill) ?? ""
+        autofill = AutofillBehavior(rawValue: behavior) ?? .anywhere
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -285,6 +290,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         signInWith = edited.signInWith.flatMap { $0.account.isEmpty && $0.provider == .other ? nil : $0 }
         expiresAt = edited.expiresAt
         watchtowerIgnored = edited.watchtowerIgnored
+        autofill = edited.autofill
         if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {
             expiresAt = expiry.firstDayAfter
         }
