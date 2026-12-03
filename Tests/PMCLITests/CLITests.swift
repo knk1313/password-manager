@@ -931,6 +931,42 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("ref"), 2)
     }
 
+    func testListFiltersAndJSONWithoutValues() throws {
+        let h = try initialized()
+        h.run("add", "Dummy GitHub", "--category", "api", "--tag", "work", answers: [pw], stdin: "dummy-token-1\n")
+        h.run("add", "Dummy Shop", "--category", "login", "--url", "https://example.com", answers: [pw], stdin: "dummy-pass-1\n")
+        h.run("add", "Dummy Bank", "--category", "login", "--tag", "Money", answers: [pw], stdin: "dummy-pass-2\n")
+        XCTAssertEqual(h.run("ls", "--category", "login", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.split(separator: "\n").map { String($0.split(separator: "\t")[0]) }, ["Dummy Bank", "Dummy Shop"])
+        XCTAssertEqual(h.run("ls", "--tag", "money", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("Dummy Bank\t"), h.out)
+        XCTAssertEqual(h.run("ls", "--category", "api", "--category", "login", "--tag", "work", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("Dummy GitHub\t"), h.out)
+        XCTAssertEqual(h.run("ls", "--category", "dummy-kind"), 2)
+
+        XCTAssertEqual(h.run("ls", "Shop", "--json", answers: [pw]), 0, h.err)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(h.out.utf8)) as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0]["title"] as? String, "Dummy Shop")
+        XCTAssertEqual(rows[0]["urls"] as? [String], ["https://example.com"])
+        XCTAssertEqual(rows[0]["folder"] as? String, Folder.personalName)
+        XCTAssertFalse(h.out.contains("dummy-pass"), h.out)
+    }
+
+    func testTagAddsAndRemovesTags() throws {
+        let h = try initialized()
+        h.run("add", "Dummy GitHub", "--category", "api", "--tag", "work", answers: [pw], stdin: "dummy-token-1\n")
+        XCTAssertEqual(h.run("tag", "Dummy GitHub", "--add", "dev", "--add", "WORK", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("dev・work"), h.err)
+        XCTAssertEqual(h.run("tag", "Dummy GitHub", "--remove", "Work", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("tag", "Dummy GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dev\n")
+        XCTAssertEqual(h.run("tag", "Dummy GitHub", "--remove", "dev", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("全部外した"), h.err)
+        XCTAssertEqual(h.run("tag", "Dummy GitHub", "--add", " "), 2)
+        XCTAssertEqual(h.run("tag"), 2)
+    }
+
     func testEmergencyKitWritesTheSecretKey() throws {
         let h = try initialized()
         let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))
