@@ -46,7 +46,7 @@ cp dist/pm /usr/local/bin/pm
 Chrome のログイン画面に、アプリの保管庫からユーザー名とパスワードを入力する。新しいログインの保存と、登録画面でのパスワード作成もできる。仕組みは [docs/browser.md](docs/browser.md)。
 
 1. `scripts/build-app.sh` でアプリと `pm` を作る
-2. `scripts/install-chrome-host.sh` を実行する。`pm` を Chrome から呼べるようにする設定ファイルを書く（`pm` を別の場所に置いたなら、そのパスを引数で渡す）
+2. `scripts/install-chrome-host.sh` を実行し、`pm` を Chrome から呼べるようにする（`pm` が別の場所なら、パスを引数で渡す）
 3. Chrome で `chrome://extensions` を開き、デベロッパーモードを入れ、「パッケージ化されていない拡張機能を読み込む」で `extensions/chrome` を選ぶ
 4. アプリの「設定 > セキュリティ > pm コマンドと Chrome 拡張からこのアプリの保管庫を使う」を入れる
 5. ログイン画面で `⌘⇧X`（または拡張のアイコン）を押し、項目を選ぶ。初回は Touch ID かログインパスワードで Chrome を許可する
@@ -89,6 +89,8 @@ pm gen --length 32                                             # 保存せずに
 
 ### トークンを .env から移す
 
+`pm scan ~/code` で、平文のトークンが残った `.env` と `.npmrc` を探す（値は先頭の数文字だけ出す。`--vault` で保管庫と同じ値かも調べる）。見つけたものを移す。
+
 ```bash
 pm import-env .env --item myapp > .env.pm
 mv .env.pm .env
@@ -122,19 +124,6 @@ pm inject --in config.yml.tpl --out config.yml
 
 ### そのほか
 
-| コマンド | すること |
-|---|---|
-| `pm read pm://項目/フィールド` | 参照の値を出す |
-| `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
-| `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
-| `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
-| `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
-| `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |
-| `pm passwd` | マスターパスワードを変える |
-| `pm secret-key` | Secret Key を表示する |
-| `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
-| `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
-| `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |
-| `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
+ほかのコマンドは [docs/cli.md](docs/cli.md) にまとめた。`pm help` でも出る。
 
 保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。アプリに頼まずに毎回マスターパスワードで開くときは `PM_NO_AGENT=1` を付ける。

@@ -656,6 +656,30 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("plugin"), 2)
     }
 
+    func testScanFindsPlaintextTokensAndMatchesTheVault() throws {
+        let h = try initialized()
+        let project = h.directory.appendingPathComponent("proj")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let token = "dummy-ghp_0123456789abcdefghijABCDEFGHIJ012345"
+        try Data("GITHUB_TOKEN=\(token)\nPORT=3000\n".utf8).write(to: project.appendingPathComponent(".env"))
+
+        XCTAssertEqual(h.run("scan", project.path), 0, h.err)
+        XCTAssertTrue(h.out.hasSuffix("/proj/.env:1\tGITHUB_TOKEN\tGitHub トークン\tghp_…（40文字）\n"), h.out)
+        XCTAssertEqual(h.out.components(separatedBy: "\n").count, 2)
+        XCTAssertFalse(h.out.contains("0123456789"))
+        XCTAssertTrue(h.err.contains("1個のファイル"), h.err)
+
+        XCTAssertEqual(h.run("set", "GitHub", "password", "--create", answers: [pw], stdin: token), 0, h.err)
+        XCTAssertEqual(h.run("scan", project.path, "--vault", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasSuffix("\t保管庫の「GitHub」と同じ値\n"), h.out)
+
+        try Data("PORT=3000\n".utf8).write(to: project.appendingPathComponent(".env"))
+        XCTAssertEqual(h.run("scan", project.path, "--vault"), 0, h.err)
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("見つからなかった"), h.err)
+        XCTAssertEqual(h.run("scan", project.appendingPathComponent("missing").path), 2)
+    }
+
     func testUsageErrors() throws {
         let h = try Harness()
         XCTAssertEqual(h.run("nope"), 2)
