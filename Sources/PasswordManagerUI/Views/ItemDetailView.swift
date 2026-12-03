@@ -17,6 +17,17 @@ struct ItemDetailView: View {
                     Label(issues.joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
                         .foregroundStyle(.orange)
                 }
+                if let site = model.watchtower.twoFactorSite[item.id] {
+                    HStack(spacing: 8) {
+                        Text("\(site) はワンタイムパスワードを使える。サイトで設定し、編集の「ワンタイムパスワード」に入れる。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let link = model.twoFactorDirectory?.documentation(for: site) {
+                            Link("設定の手順", destination: link)
+                                .font(.caption)
+                        }
+                    }
+                }
                 fields
                 if !item.attachments.isEmpty {
                     GroupBox("ファイル") {

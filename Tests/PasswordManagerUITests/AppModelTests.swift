@@ -276,6 +276,48 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(permissions?.intValue, 0o600)
     }
 
+    func testTwoFactorListIsFetchedOnceAndCached() async throws {
+        let fetcher = FakeTwoFactorFetcher(Data(#"{"example.com":{"methods":["totp"],"documentation":"https://example.com/2fa"}}"#.utf8))
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: revisions),
+            secretKeys: secretKeys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard),
+            fetchTwoFactorList: { try fetcher.fetch() }
+        )
+        await model.createVault(password: password, confirmation: password)
+        model.emergencyKit = nil
+        let item = Item(category: .login, title: "Dummy", username: "dummy-user", password: "dummy-pass-1", urls: ["https://www.example.com/login"])
+        model.save(item)
+        XCTAssertTrue(model.watchtower.twoFactorAvailable.isEmpty)
+
+        await model.checkTwoFactor()
+        XCTAssertEqual(fetcher.calls, 1)
+        XCTAssertEqual(model.watchtower.twoFactorSite[item.id], "example.com")
+        model.sidebar = .watchtower
+        XCTAssertTrue(model.visibleItems.contains { $0.id == item.id })
+        let permissions = try FileManager.default.attributesOfItem(atPath: model.twoFactorCacheURL.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+
+        await model.checkTwoFactor()
+        XCTAssertEqual(fetcher.calls, 1)
+        await model.checkTwoFactor(refresh: true)
+        XCTAssertEqual(fetcher.calls, 2)
+
+        var withCode = try XCTUnwrap(model.contents.item(id: item.id))
+        withCode.totp = "otpauth://totp/Dummy?secret=JBSWY3DPEHPK3PXP"
+        model.save(withCode)
+        XCTAssertTrue(model.watchtower.twoFactorAvailable.isEmpty)
+
+        fetcher.failing = true
+        await model.checkTwoFactor(refresh: true)
+        guard case .failed = model.twoFactorCheck else { return XCTFail("\(model.twoFactorCheck)") }
+        XCTAssertNotNil(model.twoFactorDirectory)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))
@@ -628,5 +670,21 @@ final class AutoTypeTests: XCTestCase {
         XCTAssertEqual(AutoType.steps(for: Item(category: .login, title: "Dummy", username: "dummy")), [.text("dummy")])
         XCTAssertEqual(AutoType.steps(for: Item(category: .secureNote, title: "Dummy")), [])
         XCTAssertEqual(AutoType.steps(for: Item(category: .sshKey, title: "Dummy", password: SSHKey().openSSHPrivateKey)), [])
+    }
+}
+
+final class FakeTwoFactorFetcher: @unchecked Sendable {
+    let data: Data
+    var calls = 0
+    var failing = false
+
+    init(_ data: Data) {
+        self.data = data
+    }
+
+    func fetch() throws -> Data {
+        calls += 1
+        if failing { throw URLError(.notConnectedToInternet) }
+        return data
     }
 }

@@ -76,6 +76,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var quickUnlockAvailable = false
     @Published public private(set) var compromisedPasswords: Set<String> = []
     @Published public private(set) var breachCheck: BreachCheckState = .notRun
+    @Published public private(set) var twoFactorDirectory: TwoFactorDirectory?
+    @Published public private(set) var twoFactorCheck: BreachCheckState = .notRun
     @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
     @Published public private(set) var agentProblem: String?
     @Published public private(set) var sshAgentProblem: String?
@@ -98,6 +100,7 @@ public final class AppModel: ObservableObject {
     let clipboard: ClipboardManager
     let terminalSession: @Sendable (AgentPeer) -> TerminalSession
     let now: () -> Date
+    let fetchTwoFactorList: @Sendable () async throws -> Data
 
     private var session: VaultSession?
     private(set) var secretKey: SecretKey?
@@ -119,7 +122,8 @@ public final class AppModel: ObservableObject {
         biometrics: BiometricAuthenticator = SystemBiometrics(),
         clipboard: ClipboardManager = ClipboardManager(),
         terminalSession: @escaping @Sendable (AgentPeer) -> TerminalSession = TerminalSession.of,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        fetchTwoFactorList: @escaping @Sendable () async throws -> Data = AppModel.downloadTwoFactorList
     ) {
         defaults.register(defaults: SettingsKey.defaults)
         self.store = store
@@ -131,6 +135,7 @@ public final class AppModel: ObservableObject {
         self.clipboard = clipboard
         self.terminalSession = terminalSession
         self.now = now
+        self.fetchTwoFactorList = fetchTwoFactorList
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
     }
@@ -292,6 +297,7 @@ public final class AppModel: ObservableObject {
         contents = session.contents
         errorMessage = nil
         needsSecretKey = false
+        if twoFactorDirectory == nil { loadCachedTwoFactor() }
         if touchIDEnabled && biometrics.isAvailable {
             quickUnlockKey = session.vaultKeyData
             let hours = max(1, defaults.integer(forKey: SettingsKey.quickUnlockHours))
@@ -466,7 +472,7 @@ public final class AppModel: ObservableObject {
     }
 
     public var watchtower: WatchtowerReport {
-        Watchtower.analyze(contents.items, compromisedPasswords: compromisedPasswords)
+        Watchtower.analyze(contents.items, compromisedPasswords: compromisedPasswords, twoFactor: twoFactorDirectory)
     }
 
     public var visibleItems: [Item] {
@@ -516,6 +522,48 @@ public final class AppModel: ObservableObject {
         } catch {
             breachCheck = .failed(error.localizedDescription)
         }
+    }
+
+    public var twoFactorCacheURL: URL {
+        store.url.deletingLastPathComponent().appendingPathComponent("2fa-directory.json")
+    }
+
+    func loadCachedTwoFactor() {
+        guard let data = try? Data(contentsOf: twoFactorCacheURL),
+              let directory = try? TwoFactorDirectory(parsing: data)
+        else { return }
+        twoFactorDirectory = directory
+    }
+
+    public func checkTwoFactor(refresh: Bool = false) async {
+        twoFactorCheck = .running(done: 0, total: 1)
+        let url = twoFactorCacheURL
+        if !refresh,
+           let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+           Date().timeIntervalSince(modified) < TwoFactorDirectory.maxAge,
+           let data = try? Data(contentsOf: url),
+           let directory = try? TwoFactorDirectory(parsing: data) {
+            twoFactorDirectory = directory
+            twoFactorCheck = .finished(modified)
+            return
+        }
+        do {
+            let data = try await fetchTwoFactorList()
+            let directory = try TwoFactorDirectory(parsing: data)
+            try? AppModel.writePrivate(data, to: url)
+            twoFactorDirectory = directory
+            twoFactorCheck = .finished(Date())
+        } catch {
+            twoFactorCheck = .failed(error.localizedDescription)
+        }
+    }
+
+    nonisolated public static func downloadTwoFactorList() async throws -> Data {
+        var request = URLRequest(url: URL(string: TwoFactorDirectory.endpoint)!)
+        request.setValue("password-manager", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return data
     }
 
     public func startMonitoring() {
