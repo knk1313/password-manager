@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
+import { fillForm, fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
 
 class FakeInput {
   constructor({ type = "text", name = "", id = "", autocomplete = "", hidden = false, disabled = false }) {
@@ -178,4 +178,91 @@ test("作るパスワードは長さどおりで、4種類の文字を必ず含�
     seen.add(password);
   }
   assert.equal(seen.size, 200);
+});
+
+class FakeSelect {
+  constructor({ name = "", id = "", autocomplete = "", options = [] }) {
+    Object.assign(this, { tagName: "SELECT", name, id, autocomplete, disabled: false, readOnly: false });
+    this.options = options.map(([value, text]) => ({ value, text: text ?? value }));
+    this.value = "";
+    this.events = [];
+  }
+  getBoundingClientRect() {
+    return { width: 100, height: 20 };
+  }
+  focus() {}
+  dispatchEvent(event) {
+    this.events.push(event.type);
+  }
+}
+
+const cardFields = {
+  "cc-name": "DUMMY HOLDER",
+  "cc-number": "4242424242424242",
+  "cc-exp": "08/29",
+  "cc-exp-month": "08",
+  "cc-exp-year": "2029",
+  "cc-csc": "123",
+};
+
+test("カードは autocomplete を見て入れ、月と年の選択肢も選ぶ", () => {
+  const [name, number, month, year, code, password] = page(
+    [
+      new FakeInput({ name: "holder", autocomplete: "cc-name" }),
+      new FakeInput({ name: "n", autocomplete: "billing cc-number" }),
+      new FakeSelect({ name: "m", autocomplete: "cc-exp-month", options: [["", "月"], ["7"], ["8"], ["9"]] }),
+      new FakeSelect({ name: "y", autocomplete: "cc-exp-year", options: [["28"], ["29"], ["30"]] }),
+      new FakeInput({ name: "cvc" }),
+      new FakeInput({ type: "password", name: "pin" }),
+    ],
+    "https://shop.example.com"
+  );
+  const result = fillForm("https://shop.example.com", cardFields);
+  assert.deepEqual(result.filled, ["cc-name", "cc-number", "cc-exp-month", "cc-exp-year", "cc-csc"]);
+  assert.equal(name.value, "DUMMY HOLDER");
+  assert.equal(number.value, "4242424242424242");
+  assert.equal(month.value, "8");
+  assert.equal(year.value, "29");
+  assert.equal(code.value, "123");
+  assert.equal(password.value, "");
+  assert.deepEqual(month.events, ["input", "change"]);
+});
+
+test("autocomplete がない住所欄は name や id から見当をつける", () => {
+  const [email, zip, prefecture, city, line1, line2, other] = page([
+    new FakeInput({ type: "email", name: "email_address" }),
+    new FakeInput({ name: "zipcode" }),
+    new FakeSelect({ id: "prefecture", options: [["13", "東京都"], ["14", "神奈川県"]] }),
+    new FakeInput({ name: "city" }),
+    new FakeInput({ name: "address1" }),
+    new FakeInput({ name: "address2" }),
+    new FakeInput({ name: "coupon" }),
+  ]);
+  const result = fillForm("https://login.example.com", {
+    email: "dummy@example.com",
+    "postal-code": "100-0001",
+    "address-level1": "東京都",
+    "address-level2": "dummy-city",
+    "address-line1": "dummy-street 1-2-3",
+  });
+  assert.deepEqual(result.filled, ["email", "postal-code", "address-level1", "address-level2", "address-line1"]);
+  assert.equal(email.value, "dummy@example.com");
+  assert.equal(zip.value, "100-0001");
+  assert.equal(prefecture.value, "13");
+  assert.equal(city.value, "dummy-city");
+  assert.equal(line1.value, "dummy-street 1-2-3");
+  assert.equal(line2.value, "");
+  assert.equal(other.value, "");
+});
+
+test("ページの origin が変わっていたらフォームに入れない", () => {
+  const [number] = page([new FakeInput({ autocomplete: "cc-number" })], "https://evil.example.net");
+  const result = fillForm("https://shop.example.com", cardFields);
+  assert.deepEqual(result, { filled: [], reason: "origin" });
+  assert.equal(number.value, "");
+});
+
+test("合う欄がなければ no-fields を返す", () => {
+  page([new FakeInput({ name: "q" })]);
+  assert.deepEqual(fillForm("https://login.example.com", cardFields), { filled: [], reason: "no-fields" });
 });

@@ -25,6 +25,11 @@ public enum URLMatcher {
         return page.scheme == "https" || page.scheme == "http"
     }
 
+    public static func isSecure(_ pageURL: String) -> Bool {
+        guard isFillable(pageURL), let page = parse(pageURL) else { return false }
+        return page.scheme == "https"
+    }
+
     public static func matches(_ item: Item, pageURL: String) -> Bool {
         guard isFillable(pageURL), let page = parse(pageURL) else { return false }
         for text in item.urls {

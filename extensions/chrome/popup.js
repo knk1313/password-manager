@@ -1,9 +1,11 @@
-import { fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
+import { fillForm, fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
 
 const HOST = "com.knk1313.password_manager";
 const site = document.getElementById("site");
 const statusLine = document.getElementById("status");
 const list = document.getElementById("items");
+const formsHeading = document.getElementById("forms-heading");
+const formList = document.getElementById("forms");
 const actions = document.getElementById("actions");
 const saveButton = document.getElementById("save");
 const generateButton = document.getElementById("generate");
@@ -39,6 +41,21 @@ async function fill(tab, item) {
   const outcome = result?.result;
   if (!outcome || outcome.filled.length === 0) {
     show(outcome?.reason === "origin" ? "ページが変わったので入れませんでした" : "入力欄が見つかりませんでした");
+    return;
+  }
+  window.close();
+}
+
+async function fillFormItem(tab, item) {
+  show(`${item.title} を入れています…`);
+  const response = await ask({ kind: "fillForm", url: tab.url, itemID: item.id });
+  if (response.status !== "ok" || !response.fields) {
+    show(explain(response));
+    return;
+  }
+  const outcome = await run(tab, fillForm, [new URL(tab.url).origin, response.fields]);
+  if (!outcome || outcome.filled.length === 0) {
+    show(outcome?.reason === "origin" ? "ページが変わったので入れませんでした" : "入力欄が見つかりませんでした。カード欄が別の枠にあるページでは入れられません");
     return;
   }
   window.close();
@@ -99,7 +116,7 @@ function guard(task) {
   };
 }
 
-function render(tab, items) {
+function render(tab, items, target, onPick) {
   for (const item of items) {
     const row = document.createElement("li");
     const button = document.createElement("button");
@@ -113,11 +130,10 @@ function render(tab, items) {
       username.textContent = item.username;
       button.append(username);
     }
-    button.addEventListener("click", () => fill(tab, item).catch((error) => show(String(error.message ?? error))));
+    button.addEventListener("click", () => onPick(tab, item).catch((error) => show(String(error.message ?? error))));
     row.append(button);
-    list.append(row);
+    target.append(row);
   }
-  list.querySelector("button")?.focus();
 }
 
 async function main() {
@@ -141,11 +157,17 @@ async function main() {
   saveButton.addEventListener("click", guard(() => saveTyped(tab)));
   generateButton.addEventListener("click", guard(() => generate(tab)));
   actions.hidden = false;
-  if (!response.items?.length) {
-    show("このサイトの項目はありません。項目の URL にこのサイトを入れると出てきます");
-    return;
+  const forms = await ask({ kind: "listForms", url: tab.url }).catch(() => null);
+  if (forms?.status === "ok" && forms.items?.length) {
+    render(tab, forms.items, formList, fillFormItem);
+    formsHeading.hidden = false;
   }
-  render(tab, response.items);
+  if (!response.items?.length) {
+    show("このサイトのログインはありません。項目の URL にこのサイトを入れると出てきます");
+  } else {
+    render(tab, response.items, list, fill);
+  }
+  document.querySelector("li button")?.focus();
 }
 
 main();

@@ -645,6 +645,16 @@ public final class AppModel: ObservableObject {
         if request.kind == .save {
             return saveFromAgent(request, at: date)
         }
+        if request.kind == .fillForm,
+           let card = request.itemID.flatMap(UUID.init(uuidString:)).flatMap({ contents.item(id: $0) }),
+           card.category == .creditCard {
+            do {
+                try await biometrics.authorize(reason: "Chrome にカード「\(card.title.prefix(40))」を入力する")
+            } catch {
+                return AgentResponse(status: .denied, message: "Password Manager で許可されなかった")
+            }
+            guard phase == .unlocked else { return AgentResponse(status: .locked) }
+        }
         return AgentResponse.answering(request, in: contents, at: date)
     }
 

@@ -12,6 +12,8 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case fill
         case file
         case save
+        case listForms
+        case fillForm
     }
 
     public var version: Int
@@ -77,13 +79,15 @@ public struct AgentItem: Codable, Equatable, Sendable {
     public var username: String
     public var hasPassword: Bool
     public var hasOneTimeCode: Bool
+    public var kind: String?
 
     public init(_ item: Item) {
         id = item.id.uuidString
         title = item.title
-        username = item.username
+        username = ItemTemplate.isForm(item.category) ? item.subtitle : item.username
         hasPassword = !item.password.isEmpty
         hasOneTimeCode = TOTPConfiguration(parsing: item.totp) != nil
+        kind = item.category.rawValue
     }
 }
 
@@ -113,6 +117,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
     public var items: [AgentItem]?
     public var credentials: AgentCredentials?
     public var file: AgentFile?
+    public var fields: [String: String]?
 
     public init(
         status: Status,
@@ -120,7 +125,8 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         message: String? = nil,
         items: [AgentItem]? = nil,
         credentials: AgentCredentials? = nil,
-        file: AgentFile? = nil
+        file: AgentFile? = nil,
+        fields: [String: String]? = nil
     ) {
         self.status = status
         self.values = values
@@ -128,6 +134,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         self.items = items
         self.credentials = credentials
         self.file = file
+        self.fields = fields
     }
 
     public static func answering(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
@@ -164,6 +171,30 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             }
         case .save:
             return AgentResponse(status: .error, message: "ログインの保存は Password Manager アプリが開いているときだけ")
+        case .listForms:
+            guard let url = request.url, URLMatcher.isFillable(url) else {
+                return AgentResponse(status: .error, message: "このページには入力できない")
+            }
+            let items = contents.activeItems
+                .filter { ItemTemplate.isForm($0.category) }
+                .filter { $0.category != .creditCard || URLMatcher.isSecure(url) }
+                .sorted {
+                    if $0.category != $1.category { return $0.category == .creditCard }
+                    if $0.favorite != $1.favorite { return $0.favorite }
+                    return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                }
+            return AgentResponse(status: .ok, items: items.map(AgentItem.init))
+        case .fillForm:
+            guard let url = request.url, URLMatcher.isFillable(url),
+                  let id = request.itemID.flatMap(UUID.init(uuidString:)),
+                  let item = contents.item(id: id), !item.isArchived, ItemTemplate.isForm(item.category)
+            else {
+                return AgentResponse(status: .error, message: "項目が見つからない")
+            }
+            if item.category == .creditCard && !URLMatcher.isSecure(url) {
+                return AgentResponse(status: .error, message: "カードは https のページにだけ入力する")
+            }
+            return AgentResponse(status: .ok, fields: item.autofillFields)
         }
     }
 
