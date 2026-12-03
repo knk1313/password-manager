@@ -163,19 +163,18 @@ public enum AutoType {
     public static func type(_ steps: [AutoTypeStep], into pid: pid_t, completion: @escaping @Sendable (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let source = CGEventSource(stateID: .hidSystemState)
-            for step in steps {
+            let presses: [String?] = steps.flatMap { step -> [String?] in
+                switch step {
+                case .tab: return [nil]
+                case .text(let text): return text.map { String($0) }
+                }
+            }
+            for text in presses {
                 guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                     completion(false)
                     return
                 }
-                switch step {
-                case .tab:
-                    press(source: source, key: CGKeyCode(kVK_Tab), text: nil)
-                case .text(let text):
-                    for character in text {
-                        press(source: source, key: 0, text: String(character))
-                    }
-                }
+                press(source: source, key: text == nil ? CGKeyCode(kVK_Tab) : 0, text: text)
             }
             completion(true)
         }
