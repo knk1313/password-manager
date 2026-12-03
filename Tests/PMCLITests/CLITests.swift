@@ -706,7 +706,7 @@ final class CLITests: XCTestCase {
         let h = try initialized()
         XCTAssertEqual(h.run("add", "Dummy Passport", "--category", "id", answers: [pw]), 0, h.err)
         XCTAssertTrue(h.err.contains("書類の種類・氏名・番号・有効期限"), h.err)
-        XCTAssertEqual(h.run("set", "Dummy Passport", "有効期限", answers: [pw], stdin: "2001-01-20"), 0, h.err)
+        XCTAssertEqual(h.run("set", "Dummy Passport", "有効期限", answers: [pw], stdin: "1970-01-05"), 0, h.err)
         XCTAssertEqual(h.run("expiring", answers: [pw]), 0, h.err)
         XCTAssertTrue(h.out.contains("Dummy Passport"), h.out)
         XCTAssertEqual(h.run("add", "Dummy Bank", "--category", "bank", answers: [pw]), 0, h.err)
