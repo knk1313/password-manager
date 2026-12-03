@@ -198,6 +198,8 @@ public struct OneTimeImportSummary: Equatable, Sendable {
     public var attached: [String] = []
     public var created: [String] = []
     public var unchanged: [String] = []
+
+    public init() {}
 }
 
 extension VaultContents {
