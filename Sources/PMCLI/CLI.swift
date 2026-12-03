@@ -128,6 +128,7 @@ public struct CLI {
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
       pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
+      pm duplicate 項目 [--title T]            項目を同じフォルダに複製する（既定のタイトルは「項目 のコピー」。パスキーと履歴は写さない）
       pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]
                                              フォルダを作る・変える・消す（autofill off で Chrome に出さない）
       pm trash [restore 項目 | empty]          最近削除した項目を出す / 元に戻す / 全部完全に消す
@@ -192,6 +193,7 @@ public struct CLI {
             case "rm": try cmdRemove(rest)
             case "trash": try cmdTrash(rest)
             case "history": try cmdHistory(rest)
+            case "duplicate", "dup": try cmdDuplicate(rest)
             case "mv": try cmdMove(rest)
             case "folder": try cmdFolder(rest)
             case "attach": try cmdAttach(rest)
@@ -733,6 +735,21 @@ public struct CLI {
             env.writeErr("最近削除した項目を\(removed)件、完全に消した\n")
         default:
             throw UsageError(message: "pm trash [restore 項目 | empty]")
+        }
+    }
+
+    func cmdDuplicate(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["title"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "使い方: pm duplicate 項目 [--title T]") }
+        let (session, _) = try unlock()
+        var copy: Item?
+        try session.modify { contents in
+            let item = try contents.find(parsed.positionals[0])
+            copy = try contents.duplicate(item.id, title: parsed.value("title"), at: env.now())
+        }
+        if let copy {
+            env.writeErr("\(copy.title) を作った\n")
+            env.writeOut(copy.id.uuidString.lowercased() + "\n")
         }
     }
 

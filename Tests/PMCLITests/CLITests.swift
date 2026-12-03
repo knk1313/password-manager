@@ -687,6 +687,21 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("history", "restore", "GitHub", answers: [pw]), 0)
     }
 
+    func testDuplicateCopiesValuesIntoTheSameFolder() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("folder", "create", "Work", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("set", "Work/GitHub", "token", "--create", answers: [pw], stdin: "dummy-token-1"), 0, h.err)
+        XCTAssertEqual(h.run("duplicate", "GitHub", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("GitHub のコピー を作った"), h.err)
+        XCTAssertEqual(h.run("get", "Work/GitHub のコピー", "--field", "token", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-token-1")
+        XCTAssertEqual(h.run("dup", "GitHub", "--title", "GitHub Staging", answers: [pw]), 0, h.err)
+        h.run("ls", "--folder", "Work", answers: [pw])
+        XCTAssertEqual(h.out.split(separator: "\n").count, 3, h.out)
+        XCTAssertNotEqual(h.run("duplicate", "GitHub", "--title", "github staging", answers: [pw]), 0)
+        XCTAssertNotEqual(h.run("duplicate", answers: [pw]), 0)
+    }
+
     func testPasswd() throws {
         let h = try initialized()
         let newPassword = "dummy-violet-lamp-77"

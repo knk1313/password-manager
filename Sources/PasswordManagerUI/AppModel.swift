@@ -80,6 +80,7 @@ public final class AppModel: ObservableObject {
     @Published public var errorMessage: String?
     @Published public private(set) var isWorking = false
     @Published public var emergencyKit: SecretKey?
+    @Published public var largeType: LargeTypeRequest?
     @Published public private(set) var needsSecretKey = false
     @Published public private(set) var quickUnlockAvailable = false
     @Published public private(set) var compromisedPasswords: Set<String> = []
@@ -330,6 +331,7 @@ public final class AppModel: ObservableObject {
         compromisedPasswords = []
         breachCheck = .notRun
         emergencyKit = nil
+        largeType = nil
         agentGrants = [:]
         phase = .locked
         if !touchIDEnabled { forgetQuickUnlock() }
@@ -379,6 +381,19 @@ public final class AppModel: ObservableObject {
             guard let item = contents.item(id: id), item.isActive else { return }
             try contents.update(item.restoring(entry))
         }
+    }
+
+    public func duplicate(_ id: UUID) {
+        var copy: Item?
+        mutate { copy = try $0.duplicate(id, at: now()) }
+        guard let copy else { return }
+        if !visibleItems.contains(where: { $0.id == copy.id }) { sidebar = .all }
+        selectedItemID = copy.id
+    }
+
+    public func showLargeType(_ label: String, _ value: String) {
+        guard phase == .unlocked, !value.isEmpty else { return }
+        largeType = LargeTypeRequest(label: label, value: value)
     }
 
     public func toggleFavorite(_ id: UUID) {
@@ -1009,4 +1024,10 @@ struct AgentSaveRejected: Error {}
 
 final class EnvMountAnswer: @unchecked Sendable {
     var allowed = false
+}
+
+public struct LargeTypeRequest: Identifiable, Equatable {
+    public let id = UUID()
+    public let label: String
+    public let value: String
 }

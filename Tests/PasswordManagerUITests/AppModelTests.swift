@@ -542,6 +542,28 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertEqual(model.contents.item(id: tokens.id)?.value(forField: "TOKEN"), "dummy-token-1")
     }
 
+    func testDuplicateSelectsTheCopyAndLargeTypeClearsOnLock() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        model.setArchived(tokens.id, true)
+        model.sidebar = .archive
+        model.duplicate(tokens.id)
+        let copy = try XCTUnwrap(model.selectedItem)
+        XCTAssertEqual(copy.title, "Tokens のコピー")
+        XCTAssertEqual(copy.value(forField: "TOKEN"), "dummy-token-1")
+        XCTAssertEqual(model.sidebar, .all)
+        XCTAssertTrue(model.visibleItems.contains { $0.id == copy.id })
+
+        model.showLargeType("TOKEN", "")
+        XCTAssertNil(model.largeType)
+        model.showLargeType("TOKEN", "dummy-token-1")
+        XCTAssertEqual(model.largeType?.value, "dummy-token-1")
+        model.lock()
+        XCTAssertNil(model.largeType)
+        model.showLargeType("TOKEN", "dummy-token-1")
+        XCTAssertNil(model.largeType)
+    }
+
     func testTrashRestoresAndPurgesAfterThirtyDays() async throws {
         let model = await makeModel()
         let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
