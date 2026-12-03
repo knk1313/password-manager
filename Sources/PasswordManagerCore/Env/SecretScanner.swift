@@ -178,7 +178,7 @@ public enum SecretScanner {
 
     public static func vaultMatches(_ findings: [SecretFinding], in contents: VaultContents) -> [String?] {
         var owners: [String: String] = [:]
-        for item in contents.items where !item.isArchived {
+        for item in contents.items where item.isActive {
             var values = [item.password]
             values += item.customFields.map(\.value)
             for value in values where !value.isEmpty && owners[value] == nil {

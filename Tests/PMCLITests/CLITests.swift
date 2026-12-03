@@ -595,15 +595,35 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(h.err.contains("pm://nothing/here"))
     }
 
-    func testRemoveArchivesThenDeletes() throws {
+    func testRemoveMovesToTrashOrArchive() throws {
         let h = try initialized()
-        h.run("add", "Old", answers: [pw], stdin: "dummy")
-        XCTAssertEqual(h.run("rm", "Old", answers: [pw]), 0)
+        h.run("add", "Old", answers: [pw], stdin: "dummy-old")
+        XCTAssertEqual(h.run("rm", "Old", answers: [pw]), 0, h.err)
         h.run("ls", answers: [pw])
         XCTAssertEqual(h.out, "")
+        XCTAssertEqual(h.run("get", "Old", answers: [pw]), 1)
+        XCTAssertEqual(h.run("trash", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("Old\tlogin\tあと30日\t"), h.out)
+
+        XCTAssertEqual(h.run("trash", "restore", "Old", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "Old", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-old")
+
+        XCTAssertEqual(h.run("rm", "Old", "--archive", answers: [pw]), 0, h.err)
         h.run("ls", "--archived", answers: [pw])
         XCTAssertTrue(h.out.hasPrefix("Old\t"))
         XCTAssertEqual(h.run("rm", "Old", answers: [pw]), 1)
+        XCTAssertEqual(h.run("rm", "Old", "--archive", "--permanent", answers: [pw]), 2)
+
+        h.run("add", "Gone", answers: [pw], stdin: "dummy-gone")
+        XCTAssertEqual(h.run("rm", "Gone", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("rm", "Gone", "--permanent", answers: [pw]), 0, h.err)
+        h.run("add", "Twice", answers: [pw], stdin: "dummy-twice")
+        h.run("rm", "Twice", answers: [pw])
+        XCTAssertEqual(h.run("trash", "empty", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("1件"), h.err)
+        h.run("trash", answers: [pw])
+        XCTAssertEqual(h.out, "")
     }
 
     func testPasswd() throws {

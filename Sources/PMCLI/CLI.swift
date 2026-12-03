@@ -125,7 +125,8 @@ public struct CLI {
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
                                              --sign-in-with google:メール で、パスワードでなく Google などでサインインするログインにする
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
-      pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
+      pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
+      pm trash [restore 項目 | empty]          最近削除した項目を出す / 元に戻す / 全部完全に消す
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
       pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
@@ -183,6 +184,7 @@ public struct CLI {
             case "add": try cmdAdd(rest)
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
+            case "trash": try cmdTrash(rest)
             case "attach": try cmdAttach(rest)
             case "inject": try cmdInject(rest)
             case "expire": try cmdExpire(rest)
@@ -607,18 +609,63 @@ public struct CLI {
     }
 
     func cmdRemove(_ args: [String]) throws {
-        let parsed = try parseArguments(args, flags: ["permanent"])
+        let parsed = try parseArguments(args, flags: ["permanent", "archive"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "rm には項目を1つ渡す") }
+        guard !(parsed.has("permanent") && parsed.has("archive")) else {
+            throw UsageError(message: "--permanent と --archive は一緒に使えない")
+        }
         let (session, _) = try unlock()
-        let item = try session.contents.find(parsed.positionals[0])
+        let reference = parsed.positionals[0]
+        let item: Item
+        if parsed.has("permanent"), (try? session.contents.find(reference)) == nil {
+            item = try session.contents.findInTrash(reference)
+        } else {
+            item = try session.contents.find(reference)
+        }
+        let date = env.now()
         try session.modify { contents in
             if parsed.has("permanent") {
                 try contents.deletePermanently(item.id)
+            } else if parsed.has("archive") {
+                try contents.setArchived(item.id, true, at: date)
             } else {
-                try contents.setArchived(item.id, true, at: env.now())
+                try contents.moveToTrash(item.id, at: date)
             }
         }
-        env.writeErr(parsed.has("permanent") ? "\(item.title) を完全に消した\n" : "\(item.title) をアーカイブに移した\n")
+        if parsed.has("permanent") {
+            env.writeErr("\(item.title) を完全に消した\n")
+        } else if parsed.has("archive") {
+            env.writeErr("\(item.title) をアーカイブに移した\n")
+        } else {
+            env.writeErr("\(item.title) を最近削除した項目に移した（30日で消える。戻すときは pm trash restore）\n")
+        }
+    }
+
+    func cmdTrash(_ args: [String]) throws {
+        switch args.first {
+        case nil:
+            let (session, _) = try unlock()
+            let date = env.now()
+            for item in session.contents.deletedItems where !(item.purgeDate.map { $0 <= date } ?? false) {
+                let days = item.purgeDate.map { Int(ceil($0.timeIntervalSince(date) / 86_400)) } ?? 0
+                env.writeOut("\(item.title)\t\(item.category.rawValue)\tあと\(days)日\t\(item.id.uuidString.lowercased())\n")
+            }
+        case "restore":
+            guard args.count == 2 else { throw UsageError(message: "pm trash restore 項目") }
+            let (session, _) = try unlock()
+            let item = try session.contents.findInTrash(args[1])
+            let date = env.now()
+            try session.modify { try $0.restoreFromTrash(item.id, at: date) }
+            env.writeErr("\(item.title) を元に戻した\n")
+        case "empty":
+            guard args.count == 1 else { throw UsageError(message: "pm trash empty は引数を取らない") }
+            let (session, _) = try unlock()
+            var removed = 0
+            try session.modify { removed = $0.emptyTrash() }
+            env.writeErr("最近削除した項目を\(removed)件、完全に消した\n")
+        default:
+            throw UsageError(message: "pm trash [restore 項目 | empty]")
+        }
     }
 
     func cmdGen(_ args: [String]) throws {

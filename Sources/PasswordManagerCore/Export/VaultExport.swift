@@ -63,7 +63,8 @@ public enum VaultExport {
     public static func csv(_ contents: VaultContents) -> VaultExportResult {
         var lines = [csvHeader.map(quote).joined(separator: ",")]
         var leftOut = 0
-        for item in contents.items {
+        let exported = contents.items.filter { !$0.isDeleted }
+        for item in exported {
             leftOut += item.attachments.count
             let row = [
                 item.title,
@@ -80,7 +81,7 @@ public enum VaultExport {
             lines.append(row.map(quote).joined(separator: ","))
         }
         let text = lines.joined(separator: "\n") + "\n"
-        return VaultExportResult(data: Data(text.utf8), itemCount: contents.items.count, attachmentsLeftOut: leftOut)
+        return VaultExportResult(data: Data(text.utf8), itemCount: exported.count, attachmentsLeftOut: leftOut)
     }
 
     struct Envelope: Codable {
@@ -98,9 +99,10 @@ public enum VaultExport {
     }
 
     public static func json(_ contents: VaultContents, at date: Date = Date()) throws -> VaultExportResult {
-        let envelope = Envelope(format: jsonFormatName, version: 1, exportedAt: date, items: contents.items)
+        let exported = contents.items.filter { !$0.isDeleted }
+        let envelope = Envelope(format: jsonFormatName, version: 1, exportedAt: date, items: exported)
         let data = try encoder().encode(envelope)
-        return VaultExportResult(data: data, itemCount: contents.items.count, attachmentsLeftOut: 0)
+        return VaultExportResult(data: data, itemCount: exported.count, attachmentsLeftOut: 0)
     }
 
     public static func items(fromJSON data: Data) throws -> [Item] {
