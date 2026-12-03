@@ -1,0 +1,471 @@
+import Foundation
+import PasswordManagerCore
+
+public protocol ProcessRunner {
+    func exec(_ command: [String], environment: [String: String]) throws -> Int32
+    func runMasked(_ command: [String], environment: [String: String], secrets: [String]) throws -> Int32
+}
+
+public protocol ClipboardWriter {
+    func copy(_ value: String, clearAfter seconds: Int) throws
+}
+
+public struct CLIEnvironment {
+    public var readStdin: () -> Data
+    public var writeOut: (String) -> Void
+    public var writeErr: (String) -> Void
+    public var stdinIsTTY: Bool
+    public var stdoutIsTTY: Bool
+    public var prompt: (String) throws -> String
+    public var store: VaultStore
+    public var secretKeys: SecretKeyStore
+    public var processEnvironment: [String: String]
+    public var runner: ProcessRunner
+    public var clipboard: ClipboardWriter?
+    public var now: () -> Date
+    public var iterations: Int
+    public var minimumIterations: Int
+    public var readFile: (String) throws -> String
+    public var version: String
+
+    public init(
+        readStdin: @escaping () -> Data,
+        writeOut: @escaping (String) -> Void,
+        writeErr: @escaping (String) -> Void,
+        stdinIsTTY: Bool,
+        stdoutIsTTY: Bool,
+        prompt: @escaping (String) throws -> String,
+        store: VaultStore,
+        secretKeys: SecretKeyStore,
+        processEnvironment: [String: String],
+        runner: ProcessRunner,
+        clipboard: ClipboardWriter?,
+        now: @escaping () -> Date = { Date() },
+        iterations: Int = KDFParameters.defaultIterations,
+        minimumIterations: Int = KDFParameters.minimumIterations,
+        readFile: @escaping (String) throws -> String = { try String(contentsOfFile: $0, encoding: .utf8) },
+        version: String
+    ) {
+        self.readStdin = readStdin
+        self.writeOut = writeOut
+        self.writeErr = writeErr
+        self.stdinIsTTY = stdinIsTTY
+        self.stdoutIsTTY = stdoutIsTTY
+        self.prompt = prompt
+        self.store = store
+        self.secretKeys = secretKeys
+        self.processEnvironment = processEnvironment
+        self.runner = runner
+        self.clipboard = clipboard
+        self.now = now
+        self.iterations = iterations
+        self.minimumIterations = minimumIterations
+        self.readFile = readFile
+        self.version = version
+    }
+}
+
+public struct CLI {
+    public static let clipboardClearSeconds = 90
+
+    var env: CLIEnvironment
+
+    public init(environment: CLIEnvironment) {
+        self.env = environment
+    }
+
+    static let help = """
+    pm: パスワードとトークンを一か所で暗号化して管理する
+
+    使い方:
+      pm init                                保管庫を作り、Secret Key を発行する
+      pm ls [検索語] [--archived]             項目の一覧（値は出さない）
+      pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・カスタムフィールド名）
+      pm read pm://項目/フィールド [--copy]     参照の値を出す
+      pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
+                                             項目を足す（パスワードは端末で入力するか標準入力で渡す）
+                                             C は login・password・api・note
+      pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
+      pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
+      pm gen [--length N] [--no-symbols] [--memorable] [--pin]
+                                             パスワードを作って出す（保存しない）
+      pm import-env FILE --item タイトル [--force]
+                                             .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
+      pm run [--env-file F]... [--mask] -- CMD [ARGS...]
+                                             pm:// の参照を解決して CMD を実行する
+      pm passwd                              マスターパスワードを変える
+      pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
+      pm version
+
+    保管庫の場所: $PM_VAULT、なければ \(VaultStore.defaultURL().path)
+    """
+
+    public func run(_ args: [String]) -> Int32 {
+        guard let command = args.first else {
+            env.writeErr(CLI.help + "\n")
+            return 2
+        }
+        let rest = Array(args.dropFirst())
+        do {
+            switch command {
+            case "help", "-h", "--help":
+                env.writeOut(CLI.help + "\n")
+                return 0
+            case "version", "--version":
+                env.writeOut(env.version + "\n")
+                return 0
+            case "init": try cmdInit(rest)
+            case "ls": try cmdList(rest)
+            case "get": try cmdGet(rest)
+            case "read": try cmdRead(rest)
+            case "add": try cmdAdd(rest)
+            case "set": try cmdSet(rest)
+            case "rm": try cmdRemove(rest)
+            case "gen": try cmdGen(rest)
+            case "import-env": try cmdImportEnv(rest)
+            case "run": return try cmdRun(rest)
+            case "passwd": try cmdPasswd(rest)
+            case "secret-key": try cmdSecretKey(rest)
+            default:
+                throw UsageError(message: "知らないコマンド: \(command)（pm help で一覧）")
+            }
+            return 0
+        } catch let error as UsageError {
+            env.writeErr("pm: \(error.message)\n")
+            return 2
+        } catch {
+            env.writeErr("pm: \(error.localizedDescription)\n")
+            return 1
+        }
+    }
+
+    func newMasterPassword() throws -> String {
+        let first = try env.prompt("新しいマスターパスワード: ")
+        try MasterPassword.validateNew(first)
+        let second = try env.prompt("もう一度: ")
+        guard first == second else { throw UsageError(message: "2回の入力が一致しない") }
+        return first
+    }
+
+    func secretKey(for vaultID: String) throws -> SecretKey {
+        if let key = try? env.secretKeys.load(vaultID: vaultID) {
+            return key
+        }
+        let typed = try env.prompt("Secret Key（緊急キットに書いたもの）: ")
+        guard let key = try? SecretKey(parsing: typed) else {
+            throw UsageError(message: "Secret Key の形が違う（P1- で始まる）")
+        }
+        return key
+    }
+
+    func unlock() throws -> (VaultSession, SecretKey) {
+        let file = try env.store.read()
+        let key = try secretKey(for: file.vaultID)
+        let password = try env.prompt("マスターパスワード: ")
+        let session = try VaultSession.unlock(
+            store: env.store, password: password, secretKey: key, minimumIterations: env.minimumIterations
+        )
+        if (try? env.secretKeys.load(vaultID: file.vaultID)) == nil {
+            try? env.secretKeys.save(key, vaultID: file.vaultID)
+        }
+        return (session, key)
+    }
+
+    func readSecretValue(label: String) throws -> String {
+        if !env.stdinIsTTY {
+            var text = String(decoding: env.readStdin(), as: UTF8.self)
+            if text.hasSuffix("\n") { text.removeLast() }
+            if text.hasSuffix("\r") { text.removeLast() }
+            guard !text.isEmpty else { throw UsageError(message: "標準入力が空") }
+            return text
+        }
+        let first = try env.prompt("\(label): ")
+        let second = try env.prompt("もう一度: ")
+        guard first == second else { throw UsageError(message: "2回の入力が一致しない") }
+        guard !first.isEmpty else { throw UsageError(message: "値が空") }
+        return first
+    }
+
+    func output(_ value: String, copy: Bool) throws {
+        if copy {
+            guard let clipboard = env.clipboard else {
+                throw UsageError(message: "この環境ではクリップボードを使えない")
+            }
+            try clipboard.copy(value, clearAfter: CLI.clipboardClearSeconds)
+            env.writeErr("クリップボードに写した。\(CLI.clipboardClearSeconds)秒後に消す\n")
+            return
+        }
+        env.writeOut(env.stdoutIsTTY ? value + "\n" : value)
+    }
+
+    func cmdInit(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "init は引数を取らない") }
+        if env.store.exists { throw VaultError.alreadyExists(env.store.url.path) }
+        let password = try newMasterPassword()
+        let key = SecretKey.generate()
+        let session = try VaultSession.create(store: env.store, password: password, secretKey: key, iterations: env.iterations)
+        try env.secretKeys.save(key, vaultID: session.vaultID)
+        env.writeErr("""
+        保管庫を作った: \(env.store.url.path)
+
+        ── 緊急キット ──
+        Secret Key: \(key.formatted)
+        この Secret Key とマスターパスワードの両方がないと、別の Mac では保管庫を開けない。
+        紙に書くか印刷して、Mac とは別の安全な場所に保管する。
+        マスターパスワードはここには書かない。
+
+        """)
+    }
+
+    func cmdList(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["archived"])
+        guard parsed.positionals.count <= 1 else { throw UsageError(message: "ls に渡せる検索語は1つ") }
+        let (session, _) = try unlock()
+        let items = parsed.has("archived") ? session.contents.archivedItems : session.contents.activeItems
+        let query = parsed.positionals.first ?? ""
+        for item in items.filter({ $0.matches(query) }).sorted(by: { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) {
+            env.writeOut("\(item.title)\t\(item.category.rawValue)\t\(item.username)\t\(item.id.uuidString.lowercased())\n")
+        }
+    }
+
+    func cmdGet(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["field"], flags: ["copy"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "get には項目を1つ渡す") }
+        let reference = SecretReference(item: parsed.positionals[0], field: parsed.value("field") ?? "password")
+        let (session, _) = try unlock()
+        try output(reference.resolve(in: session.contents, at: env.now()), copy: parsed.has("copy"))
+    }
+
+    func cmdRead(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["copy"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "read には参照を1つ渡す") }
+        let reference = try SecretReference(parsing: parsed.positionals[0])
+        let (session, _) = try unlock()
+        try output(reference.resolve(in: session.contents, at: env.now()), copy: parsed.has("copy"))
+    }
+
+    static func category(_ name: String?) throws -> ItemCategory {
+        switch name ?? "login" {
+        case "login": return .login
+        case "password": return .password
+        case "api", "apiCredential": return .apiCredential
+        case "note", "secureNote": return .secureNote
+        default: throw UsageError(message: "--category は login・password・api・note のどれか")
+        }
+    }
+
+    func cmdAdd(_ args: [String]) throws {
+        let parsed = try parseArguments(
+            args, values: ["category", "username", "url", "tag", "length"], flags: ["generate"]
+        )
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "add にはタイトルを1つ渡す") }
+        let category = try CLI.category(parsed.value("category"))
+        if parsed.value("length") != nil && !parsed.has("generate") {
+            throw UsageError(message: "--length は --generate と一緒に使う")
+        }
+        let password: String
+        if parsed.has("generate") {
+            let length = Int(parsed.value("length") ?? "24") ?? 24
+            guard PasswordGenerator.lengthRange.contains(length) else {
+                throw UsageError(message: "長さは\(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound)にする")
+            }
+            password = PasswordGenerator.generate(GeneratorOptions(length: length))
+        } else if category == .secureNote {
+            password = ""
+        } else {
+            password = try readSecretValue(label: "パスワード")
+        }
+        let (session, _) = try unlock()
+        let title = parsed.positionals[0]
+        try session.modify { contents in
+            if contents.activeItems.contains(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
+                throw UsageError(message: "\(title) はすでにある（値を変えるなら pm set）")
+            }
+            contents.add(Item(
+                category: category,
+                title: title,
+                username: parsed.value("username") ?? "",
+                password: password,
+                urls: parsed.all("url"),
+                tags: parsed.all("tag"),
+                createdAt: env.now()
+            ))
+        }
+        env.writeErr("\(title) を足した\n")
+    }
+
+    func cmdSet(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["create"])
+        guard parsed.positionals.count == 2 else { throw UsageError(message: "set には項目とフィールドを渡す") }
+        let (title, field) = (parsed.positionals[0], parsed.positionals[1])
+        let value = try readSecretValue(label: field)
+        let (session, _) = try unlock()
+        var created = false
+        try session.modify { contents in
+            var item: Item
+            do {
+                item = try contents.find(title)
+            } catch VaultError.itemNotFound {
+                guard parsed.has("create") else { throw VaultError.itemNotFound(title) }
+                item = Item(category: .apiCredential, title: title, createdAt: env.now())
+                contents.add(item)
+                created = true
+            }
+            CLI.setField(&item, field: field, value: value)
+            try contents.update(item, at: env.now())
+        }
+        env.writeErr(created ? "\(title) を作って \(field) を設定した\n" : "\(title) の \(field) を設定した\n")
+    }
+
+    static func setField(_ item: inout Item, field: String, value: String) {
+        switch field.lowercased() {
+        case "password", "credential": item.password = value
+        case "username": item.username = value
+        case "notes", "note": item.notes = value
+        case "url", "website":
+            if item.urls.isEmpty { item.urls = [value] } else { item.urls[0] = value }
+        case "otp", "totp": item.totp = value
+        default:
+            if let index = item.customFields.firstIndex(where: { $0.label.caseInsensitiveCompare(field) == .orderedSame }) {
+                item.customFields[index].value = value
+            } else {
+                item.customFields.append(CustomField(label: field, value: value))
+            }
+        }
+    }
+
+    func cmdRemove(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["permanent"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "rm には項目を1つ渡す") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(parsed.positionals[0])
+        try session.modify { contents in
+            if parsed.has("permanent") {
+                try contents.deletePermanently(item.id)
+            } else {
+                try contents.setArchived(item.id, true, at: env.now())
+            }
+        }
+        env.writeErr(parsed.has("permanent") ? "\(item.title) を完全に消した\n" : "\(item.title) をアーカイブに移した\n")
+    }
+
+    func cmdGen(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["length"], flags: ["no-symbols", "memorable", "pin"])
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "gen は引数を取らない") }
+        var options = GeneratorOptions()
+        if parsed.has("memorable") { options.kind = .memorable }
+        if parsed.has("pin") { options.kind = .pin; options.length = 6 }
+        options.symbols = !parsed.has("no-symbols")
+        if let text = parsed.value("length") {
+            guard let length = Int(text) else { throw UsageError(message: "--length は数にする") }
+            if options.kind == .memorable { options.wordCount = length } else { options.length = length }
+        }
+        env.writeOut(PasswordGenerator.generate(options) + "\n")
+    }
+
+    func cmdImportEnv(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["item"], flags: ["force"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "import-env には .env のパスを1つ渡す") }
+        guard let title = parsed.value("item"), !title.isEmpty else {
+            throw UsageError(message: "--item で取り込み先の項目名を決める（例: --item myapp）")
+        }
+        let path = parsed.positionals[0]
+        let vars = try EnvFile.parse(env.readFile(path))
+        let (session, _) = try unlock()
+        var lines: [String] = []
+        var stored = 0
+        try session.modify { contents in
+            var item: Item
+            var isNew = false
+            do {
+                item = try contents.find(title)
+            } catch VaultError.itemNotFound {
+                item = Item(category: .apiCredential, title: title, createdAt: env.now())
+                isNew = true
+            }
+            let conflicts = vars.filter { v in
+                !v.value.isEmpty && !SecretReference.isReference(v.value)
+                    && item.customFields.contains { $0.label == v.key }
+            }
+            if !conflicts.isEmpty && !parsed.has("force") {
+                throw UsageError(message: "\(title) にすでにあるフィールド（上書きするなら --force）: \(conflicts.map(\.key).joined(separator: ", "))")
+            }
+            for v in vars {
+                if v.value.isEmpty || SecretReference.isReference(v.value) {
+                    lines.append("\(v.key)=\(v.value)")
+                    continue
+                }
+                if let index = item.customFields.firstIndex(where: { $0.label == v.key }) {
+                    item.customFields[index].value = v.value
+                } else {
+                    item.customFields.append(CustomField(label: v.key, value: v.value))
+                }
+                stored += 1
+                lines.append("\(v.key)=\(SecretReference(item: title, field: v.key))")
+            }
+            if isNew { contents.add(item) }
+            try contents.update(item, at: env.now())
+        }
+        env.writeOut(lines.joined(separator: "\n") + "\n")
+        env.writeErr("\(stored)件を \(title) に取り込んだ。出力で \(path) を置き換え、平文の値を残さない（コメントは出力に含まれない）\n")
+    }
+
+    func cmdRun(_ args: [String]) throws -> Int32 {
+        let parsed = try parseArguments(args, values: ["env-file"], flags: ["mask"])
+        guard parsed.positionals.isEmpty, let command = parsed.afterDoubleDash, !command.isEmpty else {
+            throw UsageError(message: "使い方: pm run [--env-file F]... [--mask] -- CMD [ARGS...]")
+        }
+        var environment = env.processEnvironment
+        for path in parsed.all("env-file") {
+            do {
+                for v in try EnvFile.parse(env.readFile(path)) {
+                    environment[v.key] = v.value
+                }
+            } catch let error as EnvFileError {
+                throw UsageError(message: "\(path): \(error.localizedDescription)")
+            }
+        }
+        var references: [String: SecretReference] = [:]
+        for (key, value) in environment where SecretReference.isReference(value) {
+            references[key] = try SecretReference(parsing: value)
+        }
+        var secrets: [String] = []
+        if !references.isEmpty {
+            let (session, _) = try unlock()
+            var missing: [String] = []
+            for (key, reference) in references {
+                do {
+                    let value = try reference.resolve(in: session.contents, at: env.now())
+                    environment[key] = value
+                    if !value.isEmpty { secrets.append(value) }
+                } catch {
+                    missing.append("\(key)（\(reference)）")
+                }
+            }
+            if !missing.isEmpty {
+                throw UsageError(message: "解決できない参照: \(missing.sorted().joined(separator: ", "))")
+            }
+        }
+        if parsed.has("mask") {
+            return try env.runner.runMasked(command, environment: environment, secrets: secrets)
+        }
+        return try env.runner.exec(command, environment: environment)
+    }
+
+    func cmdPasswd(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "passwd は引数を取らない") }
+        let (session, key) = try unlock()
+        let password = try newMasterPassword()
+        try session.changePassword(to: password, secretKey: key, iterations: env.iterations)
+        env.writeErr("マスターパスワードを変えた（古いパスワードで開ける .bak は消した）\n")
+    }
+
+    func cmdSecretKey(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "secret-key は引数を取らない") }
+        let (_, key) = try unlock()
+        env.writeOut(key.formatted + "\n")
+    }
+}

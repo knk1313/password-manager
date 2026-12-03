@@ -1,0 +1,251 @@
+import XCTest
+import PasswordManagerCore
+@testable import PMCLI
+
+final class RecordingRunner: ProcessRunner {
+    var command: [String] = []
+    var environment: [String: String] = [:]
+    var masked: [String]? = nil
+
+    func exec(_ command: [String], environment: [String: String]) throws -> Int32 {
+        self.command = command
+        self.environment = environment
+        return 0
+    }
+
+    func runMasked(_ command: [String], environment: [String: String], secrets: [String]) throws -> Int32 {
+        self.command = command
+        self.environment = environment
+        self.masked = secrets
+        return 0
+    }
+}
+
+final class RecordingClipboard: ClipboardWriter {
+    var value: String?
+    func copy(_ value: String, clearAfter seconds: Int) throws { self.value = value }
+}
+
+final class Harness {
+    let directory: URL
+    let store: VaultStore
+    let keys = InMemorySecretKeyStore()
+    let runner = RecordingRunner()
+    let clipboard = RecordingClipboard()
+    var answers: [String] = []
+    var stdin = ""
+    var stdinIsTTY = true
+    var out = ""
+    var err = ""
+    var files: [String: String] = [:]
+    var processEnvironment: [String: String] = ["PATH": "/usr/bin"]
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-cli-\(UUID().uuidString)")
+        store = VaultStore(url: directory.appendingPathComponent("vault.pmvault"))
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    @discardableResult
+    func run(_ args: String..., answers: [String] = [], stdin: String? = nil) -> Int32 {
+        self.answers = answers
+        if let stdin {
+            self.stdin = stdin
+            stdinIsTTY = false
+        } else {
+            stdinIsTTY = true
+        }
+        out = ""
+        err = ""
+        let environment = CLIEnvironment(
+            readStdin: { Data(self.stdin.utf8) },
+            writeOut: { self.out += $0 },
+            writeErr: { self.err += $0 },
+            stdinIsTTY: stdinIsTTY,
+            stdoutIsTTY: false,
+            prompt: { _ in
+                guard !self.answers.isEmpty else { throw UsageError(message: "テストで入力が足りない") }
+                return self.answers.removeFirst()
+            },
+            store: store,
+            secretKeys: keys,
+            processEnvironment: processEnvironment,
+            runner: runner,
+            clipboard: clipboard,
+            now: { Date(timeIntervalSince1970: 59) },
+            iterations: 1000,
+            minimumIterations: 1,
+            readFile: { path in
+                guard let text = self.files[path] else { throw CocoaError(.fileNoSuchFile) }
+                return text
+            },
+            version: "test"
+        )
+        return CLI(environment: environment).run(args)
+    }
+}
+
+let pw = "dummy-orange-kettle-42"
+
+final class CLITests: XCTestCase {
+    func initialized() throws -> Harness {
+        let h = try Harness()
+        XCTAssertEqual(h.run("init", answers: [pw, pw]), 0, h.err)
+        return h
+    }
+
+    func testInitPrintsSecretKeyAndStoresIt() throws {
+        let h = try Harness()
+        XCTAssertEqual(h.run("init", answers: [pw, pw]), 0)
+        XCTAssertTrue(h.err.contains("Secret Key: P1-"))
+        XCTAssertTrue(h.store.exists)
+        let id = try h.store.read().vaultID
+        XCTAssertNotNil(try h.keys.load(vaultID: id))
+        XCTAssertEqual(h.run("init", answers: [pw, pw]), 1)
+    }
+
+    func testInitRejectsMismatchAndWeakPassword() throws {
+        let h = try Harness()
+        XCTAssertEqual(h.run("init", answers: [pw, pw + "x"]), 2)
+        XCTAssertEqual(h.run("init", answers: ["short"]), 1)
+        XCTAssertFalse(h.store.exists)
+    }
+
+    func testAddGetAndList() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "GitHub", "--username", "dummy-user", "--url", "https://github.com", "--tag", "dev", answers: [pw], stdin: "dummy-gh-pass\n"), 0, h.err)
+        XCTAssertEqual(h.run("get", "github", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-gh-pass")
+        XCTAssertEqual(h.run("get", "GitHub", "--field", "username", answers: [pw]), 0)
+        XCTAssertEqual(h.out, "dummy-user")
+        XCTAssertEqual(h.run("ls", answers: [pw]), 0)
+        XCTAssertTrue(h.out.hasPrefix("GitHub\tlogin\tdummy-user\t"))
+        XCTAssertFalse(h.out.contains("dummy-gh-pass"))
+        XCTAssertEqual(h.run("add", "github", answers: [pw], stdin: "x"), 2)
+    }
+
+    func testWrongPasswordFails() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("ls", answers: ["dummy-wrong-pass"]), 1)
+        XCTAssertTrue(h.err.contains("違う"))
+    }
+
+    func testSecretKeyIsAskedWhenMissing() throws {
+        let h = try initialized()
+        let id = try h.store.read().vaultID
+        let key = try XCTUnwrap(h.keys.load(vaultID: id))
+        try h.keys.delete(vaultID: id)
+        XCTAssertEqual(h.run("ls", answers: [key.formatted.lowercased(), pw]), 0, h.err)
+        XCTAssertEqual(try h.keys.load(vaultID: id), key)
+    }
+
+    func testGenerateAndCopy() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Wi-Fi", "--category", "password", "--generate", "--length", "30", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "Wi-Fi", "--copy", answers: [pw]), 0)
+        XCTAssertEqual(h.out, "")
+        XCTAssertEqual(h.clipboard.value?.count, 30)
+        XCTAssertEqual(h.run("gen", "--length", "16", "--no-symbols"), 0)
+        XCTAssertEqual(h.out.count, 17)
+        XCTAssertEqual(h.run("gen", "--pin"), 0)
+        XCTAssertEqual(h.out.count, 7)
+    }
+
+    func testSetCreateAndRead() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("set", "Tokens", "GITHUB_TOKEN", answers: [pw], stdin: "dummy-token"), 1)
+        XCTAssertEqual(h.run("set", "Tokens", "GITHUB_TOKEN", "--create", answers: [pw], stdin: "dummy-token"), 0, h.err)
+        XCTAssertEqual(h.run("read", "pm://Tokens/GITHUB_TOKEN", answers: [pw]), 0)
+        XCTAssertEqual(h.out, "dummy-token")
+        XCTAssertEqual(h.run("set", "Tokens", "GITHUB_TOKEN", answers: [pw], stdin: "dummy-token-2"), 0)
+        XCTAssertEqual(h.run("read", "pm://Tokens/GITHUB_TOKEN", answers: [pw]), 0)
+        XCTAssertEqual(h.out, "dummy-token-2")
+    }
+
+    func testImportEnvAndRun() throws {
+        let h = try initialized()
+        h.files["/proj/.env"] = """
+        # dummy values only
+        GITHUB_TOKEN=dummy-gh-token
+        PORT=3000
+        EMPTY=
+        ALREADY=pm://Other/x
+        """
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "GITHUB_TOKEN=pm://proj/GITHUB_TOKEN\nPORT=pm://proj/PORT\nEMPTY=\nALREADY=pm://Other/x\n")
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", answers: [pw]), 2)
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", "--force", answers: [pw]), 0, h.err)
+
+        h.files["/proj/.env.pm"] = "GITHUB_TOKEN=pm://proj/GITHUB_TOKEN\nPORT=pm://proj/PORT\n"
+        h.processEnvironment["FROM_SHELL"] = "pm://proj/PORT"
+        XCTAssertEqual(h.run("run", "--env-file", "/proj/.env.pm", "--", "node", "app.js", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.runner.command, ["node", "app.js"])
+        XCTAssertEqual(h.runner.environment["GITHUB_TOKEN"], "dummy-gh-token")
+        XCTAssertEqual(h.runner.environment["FROM_SHELL"], "3000")
+        XCTAssertEqual(h.runner.environment["PATH"], "/usr/bin")
+        XCTAssertNil(h.runner.masked)
+
+        XCTAssertEqual(h.run("run", "--mask", "--env-file", "/proj/.env.pm", "--", "env", answers: [pw]), 0)
+        XCTAssertEqual(Set(h.runner.masked ?? []), ["dummy-gh-token", "3000"])
+    }
+
+    func testRunWithoutReferencesDoesNotUnlock() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("run", "--", "true"), 0, h.err)
+        XCTAssertEqual(h.runner.command, ["true"])
+    }
+
+    func testRunReportsMissingReferences() throws {
+        let h = try initialized()
+        h.processEnvironment["X"] = "pm://nothing/here"
+        XCTAssertEqual(h.run("run", "--", "true", answers: [pw]), 2)
+        XCTAssertTrue(h.err.contains("pm://nothing/here"))
+    }
+
+    func testRemoveArchivesThenDeletes() throws {
+        let h = try initialized()
+        h.run("add", "Old", answers: [pw], stdin: "dummy")
+        XCTAssertEqual(h.run("rm", "Old", answers: [pw]), 0)
+        h.run("ls", answers: [pw])
+        XCTAssertEqual(h.out, "")
+        h.run("ls", "--archived", answers: [pw])
+        XCTAssertTrue(h.out.hasPrefix("Old\t"))
+        XCTAssertEqual(h.run("rm", "Old", answers: [pw]), 1)
+    }
+
+    func testPasswd() throws {
+        let h = try initialized()
+        let newPassword = "dummy-violet-lamp-77"
+        XCTAssertEqual(h.run("passwd", answers: [pw, newPassword, newPassword]), 0, h.err)
+        XCTAssertEqual(h.run("ls", answers: [pw]), 1)
+        XCTAssertEqual(h.run("ls", answers: [newPassword]), 0)
+    }
+
+    func testUsageErrors() throws {
+        let h = try Harness()
+        XCTAssertEqual(h.run("nope"), 2)
+        XCTAssertEqual(h.run("get"), 2)
+        XCTAssertEqual(h.run("gen", "--bogus"), 2)
+        XCTAssertEqual(h.run("ls", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains("保管庫がない"))
+    }
+
+    func testArguments() throws {
+        let parsed = try parseArguments(["a", "--x=1", "--x", "2", "--f", "--", "--y"], values: ["x"], flags: ["f"])
+        XCTAssertEqual(parsed.positionals, ["a"])
+        XCTAssertEqual(parsed.all("x"), ["1", "2"])
+        XCTAssertTrue(parsed.has("f"))
+        XCTAssertEqual(parsed.afterDoubleDash, ["--y"])
+        XCTAssertThrowsError(try parseArguments(["--x"], values: ["x"]))
+    }
+
+    func testMasker() {
+        var masker = OutputMasker(secrets: ["dummy-secret", "ab"])
+        var out = Data()
+        out.append(masker.feed(Data("line dummy-sec".utf8)))
+        out.append(masker.feed(Data("ret end\nab\n".utf8)))
+        out.append(masker.finish())
+        XCTAssertEqual(String(decoding: out, as: UTF8.self), "line <concealed by pm> end\nab\n")
+    }
+}
