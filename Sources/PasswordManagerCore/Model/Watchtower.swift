@@ -53,6 +53,7 @@ public enum Watchtower {
         var byPassword: [String: [UUID]] = [:]
         for item in active where !item.password.isEmpty && item.category != .secureNote && item.category != .sshKey {
             byPassword[item.password, default: []].append(item.id)
+            if item.category.usesPIN { continue }
             if item.category != .apiCredential && PasswordStrength.evaluate(item.password).score < 2 {
                 report.weak.append(item.id)
             }
