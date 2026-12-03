@@ -917,6 +917,20 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("autofill"), 2)
     }
 
+    func testRefPrintsReferencesWithoutValues() throws {
+        let h = try initialized()
+        h.run("add", "Dummy GitHub", "--category", "api", "--username", "dummy-user", answers: [pw], stdin: "dummy-token-1\n")
+        XCTAssertEqual(h.run("ref", "Dummy GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "ユーザー名\tpm://Dummy%20GitHub/username\nパスワード\tpm://Dummy%20GitHub/password\n")
+        XCTAssertFalse(h.out.contains("dummy-token-1"))
+        XCTAssertEqual(h.run("ref", "Dummy GitHub", "password", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "pm://Dummy%20GitHub/password\n")
+        XCTAssertEqual(h.run("read", "pm://Dummy%20GitHub/password", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("dummy-token-1"), h.out)
+        XCTAssertNotEqual(h.run("ref", "Dummy GitHub", "DUMMY_MISSING", answers: [pw]), 0)
+        XCTAssertEqual(h.run("ref"), 2)
+    }
+
     func testEmergencyKitWritesTheSecretKey() throws {
         let h = try initialized()
         let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))

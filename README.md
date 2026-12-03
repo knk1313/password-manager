@@ -92,6 +92,8 @@ pm run --env-file .env -- npm run dev
 
 `import-env` は、`.env` の値を `myapp` という API クレデンシャルの項目に移し、値を `pm://myapp/GITHUB_TOKEN` のような参照に置き換えた内容を出す。参照だけなら、漏れても秘密は出ない。
 
+別のプロジェクトで同じトークンを使うときは、アプリの項目の「参照をコピー」か `pm ref 項目` で参照を出して `.env` に貼る。
+
 `.env` を直接読むツール（Next.js や docker compose）には `pm env mount .env --item myapp`。`.env` を名前付きパイプにし、読まれるたびにアプリが値を渡す（[docs/env.md](docs/env.md)）。
 
 1つのトークンを足すときは、標準入力から渡す。

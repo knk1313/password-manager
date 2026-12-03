@@ -120,10 +120,22 @@ public struct SecretReference: Equatable, Sendable, CustomStringConvertible {
     }
 
     public var description: String {
+        SecretReference.scheme + SecretReference.encode(item) + "/" + SecretReference.encode(field)
+    }
+
+    static func encode(_ text: String) -> String {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
-        let i = item.addingPercentEncoding(withAllowedCharacters: allowed) ?? item
-        let f = field.addingPercentEncoding(withAllowedCharacters: allowed) ?? field
-        return SecretReference.scheme + i + "/" + f
+        let spaces = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(.illegalCharacters)
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if !scalar.isASCII && !spaces.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+            } else {
+                let piece = String(scalar)
+                out += piece.addingPercentEncoding(withAllowedCharacters: allowed) ?? piece
+            }
+        }
+        return out
     }
 
     public func resolve(in contents: VaultContents, at date: Date = Date()) throws -> String {

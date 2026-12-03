@@ -175,6 +175,19 @@ struct ItemDetailView: View {
                         }
                         .help("合言葉で暗号化した共有ファイルを作る")
                     }
+                    let referenceFields = model.contents.referenceFields(for: item)
+                    if !referenceFields.isEmpty {
+                        Menu {
+                            ForEach(referenceFields, id: \.field) { field in
+                                Button(field.label) {
+                                    model.copy(model.contents.reference(for: item, field: field.field).description)
+                                }
+                            }
+                        } label: {
+                            Label("参照をコピー", systemImage: "link")
+                        }
+                        .help(".env や pm run に書く参照（pm://項目/フィールド）をコピーする")
+                    }
                     Button {
                         editing = true
                     } label: {
