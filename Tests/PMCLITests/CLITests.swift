@@ -828,7 +828,7 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("share", "open", file, answers: [passphrase, pw]), 0, h.err)
         let id = h.out.trimmingCharacters(in: .newlines)
         h.run("get", id, answers: [pw])
-        XCTAssertEqual(h.out, "dummy-shared-pass\n")
+        XCTAssertEqual(h.out, "dummy-shared-pass")
 
         XCTAssertNotEqual(h.run("share", "Dummy Shop", "--out", file, "--days", "99", "--force"), 0)
         XCTAssertNotEqual(h.run("share", "Dummy Shop"), 0)
