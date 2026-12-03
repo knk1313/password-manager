@@ -173,7 +173,7 @@ struct ItemDetailView: View {
     @ViewBuilder
     var fields: some View {
         let hasFields = !item.username.isEmpty || !item.password.isEmpty || !item.urls.isEmpty
-            || !item.totp.isEmpty || !item.customFields.isEmpty || item.signInWith != nil
+            || !item.totp.isEmpty || !item.customFields.isEmpty || item.signInWith != nil || item.passkey != nil
         if hasFields {
             GroupBox {
                 VStack(alignment: .leading, spacing: 0) {
@@ -189,6 +189,18 @@ struct ItemDetailView: View {
                     }
                     if !item.username.isEmpty {
                         FieldRow(label: "ユーザー名", value: item.username)
+                        Divider()
+                    }
+                    if let passkey = item.passkey {
+                        HStack {
+                            Image(systemName: "person.badge.key")
+                                .foregroundStyle(.secondary)
+                            FieldRow(label: "パスキー（\(passkey.rpID)）", value: passkey.displayName)
+                        }
+                        Text("作成: \(passkey.createdAt.formatted(date: .abbreviated, time: .omitted))。Chrome 拡張からサインインに使う")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 6)
                         Divider()
                     }
                     if item.category == .sshKey {
@@ -317,6 +329,14 @@ struct ItemEditView: View {
                     TextField("タイトル", text: $draft.title)
                     if draft.category == .login {
                         signInSection
+                    }
+                    if let passkey = draft.passkey {
+                        HStack {
+                            Label("パスキー（\(passkey.rpID)・\(passkey.displayName)）", systemImage: "person.badge.key")
+                            Spacer()
+                            Button("外す", role: .destructive) { draft.passkey = nil }
+                                .help("保存すると、このパスキーでサインインできなくなる。サイトの設定からも消しておく")
+                        }
                     }
                     if [.login, .apiCredential, .database, .server].contains(draft.category) && draft.signInWith == nil {
                         TextField("ユーザー名", text: $draft.username)
