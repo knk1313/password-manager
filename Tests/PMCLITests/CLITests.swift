@@ -26,6 +26,20 @@ final class RecordingClipboard: ClipboardWriter {
     func copy(_ value: String, clearAfter seconds: Int) throws { self.value = value }
 }
 
+final class FakeAgent: AgentConnecting {
+    var response: AgentResponse?
+    var failure: Error?
+    var requests: [AgentRequest] = []
+
+    init(_ response: AgentResponse?) { self.response = response }
+
+    func send(_ request: AgentRequest) throws -> AgentResponse? {
+        requests.append(request)
+        if let failure { throw failure }
+        return response
+    }
+}
+
 final class Harness {
     let directory: URL
     let store: VaultStore
@@ -39,6 +53,7 @@ final class Harness {
     var err = ""
     var files: [String: String] = [:]
     var processEnvironment: [String: String] = ["PATH": "/usr/bin"]
+    var agent: AgentConnecting? = nil
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-cli-\(UUID().uuidString)")
@@ -80,6 +95,7 @@ final class Harness {
                 guard let text = self.files[path] else { throw CocoaError(.fileNoSuchFile) }
                 return text
             },
+            agent: agent,
             version: "test"
         )
         return CLI(environment: environment).run(args)
@@ -207,6 +223,70 @@ final class CLITests: XCTestCase {
 
         h.files["/tmp/bad.csv"] = "foo,bar\n1,2\n"
         XCTAssertEqual(h.run("import-csv", "/tmp/bad.csv"), 2)
+    }
+
+    func testAgentAnswersWithoutPassword() throws {
+        let h = try initialized()
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-from-app"]))
+        h.agent = agent
+        XCTAssertEqual(h.run("read", "pm://Tokens/GITHUB_TOKEN"), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-from-app")
+        XCTAssertEqual(agent.requests.first?.references, ["pm://Tokens/GITHUB_TOKEN"])
+        XCTAssertEqual(agent.requests.first?.command, "pm read")
+
+        XCTAssertEqual(h.run("get", "GitHub", "--field", "username"), 0, h.err)
+        XCTAssertEqual(agent.requests.last?.references, ["pm://GitHub/username"])
+
+        agent.response = AgentResponse(status: .ok, values: [nil])
+        XCTAssertEqual(h.run("read", "pm://Tokens/none"), 1)
+        XCTAssertTrue(h.err.contains("pm://Tokens/none"))
+    }
+
+    func testAgentRunsWithEnvFile() throws {
+        let h = try initialized()
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-a", nil]))
+        h.agent = agent
+        h.files["/proj/.env.pm"] = "A=pm://x/a\nB=pm://x/b\nPLAIN=1\n"
+        XCTAssertEqual(h.run("run", "--env-file", "/proj/.env.pm", "--", "node"), 2)
+        XCTAssertTrue(h.err.contains("B（pm://x/b）"))
+        XCTAssertEqual(agent.requests.first?.references, ["pm://x/a", "pm://x/b"])
+        XCTAssertEqual(agent.requests.first?.command, "pm run node")
+
+        agent.response = AgentResponse(status: .ok, values: ["dummy-a", "dummy-b"])
+        XCTAssertEqual(h.run("run", "--env-file", "/proj/.env.pm", "--", "node"), 0, h.err)
+        XCTAssertEqual(h.runner.environment["A"], "dummy-a")
+        XCTAssertEqual(h.runner.environment["B"], "dummy-b")
+        XCTAssertEqual(h.runner.environment["PLAIN"], "1")
+    }
+
+    func testAgentFallsBackToPassword() throws {
+        let h = try initialized()
+        h.run("set", "Tokens", "T", "--create", answers: [pw], stdin: "dummy-local")
+        let agent = FakeAgent(AgentResponse(status: .locked))
+        h.agent = agent
+        XCTAssertEqual(h.run("read", "pm://Tokens/T", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-local")
+        XCTAssertTrue(h.err.contains("ロック中"))
+
+        agent.response = nil
+        XCTAssertEqual(h.run("read", "pm://Tokens/T", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-local")
+
+        agent.failure = AgentError.malformed
+        XCTAssertEqual(h.run("read", "pm://Tokens/T", answers: [pw]), 0, h.err)
+
+        agent.failure = nil
+        agent.response = AgentResponse(status: .ok, values: ["a", "b"])
+        XCTAssertEqual(h.run("read", "pm://Tokens/T", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-local")
+    }
+
+    func testAgentDeniedStops() throws {
+        let h = try initialized()
+        h.agent = FakeAgent(AgentResponse(status: .denied, message: "許可されなかった"))
+        XCTAssertEqual(h.run("read", "pm://Tokens/T", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains("許可されなかった"))
+        XCTAssertEqual(h.answers, [pw])
     }
 
     func testRunWithoutReferencesDoesNotUnlock() throws {

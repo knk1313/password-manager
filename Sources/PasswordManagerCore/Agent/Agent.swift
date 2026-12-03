@@ -1,0 +1,288 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+import Foundation
+
+public struct AgentRequest: Codable, Equatable, Sendable {
+    public var version: Int
+    public var references: [String]
+    public var command: String
+
+    public init(references: [String], command: String) {
+        self.version = 1
+        self.references = references
+        self.command = command
+    }
+}
+
+public struct AgentResponse: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        case ok
+        case locked
+        case denied
+        case error
+    }
+
+    public var status: Status
+    public var values: [String?]?
+    public var message: String?
+
+    public init(status: Status, values: [String?]? = nil, message: String? = nil) {
+        self.status = status
+        self.values = values
+        self.message = message
+    }
+
+    public static func resolving(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
+        var values: [String?] = []
+        for text in request.references {
+            guard let reference = try? SecretReference(parsing: text) else {
+                return AgentResponse(status: .error, message: ReferenceError.malformed(text).localizedDescription)
+            }
+            values.append(try? reference.resolve(in: contents, at: date))
+        }
+        return AgentResponse(status: .ok, values: values)
+    }
+}
+
+public struct AgentPeer: Equatable, Sendable {
+    public var uid: uid_t
+    public var pid: pid_t
+}
+
+public enum AgentError: Error, Equatable, LocalizedError {
+    case socketPathTooLong(String)
+    case system(String, Int32)
+    case malformed
+
+    public var errorDescription: String? {
+        switch self {
+        case .socketPathTooLong(let path): return "ソケットのパスが長すぎる: \(path)"
+        case .system(let call, let code): return "\(call) に失敗した（\(code)）"
+        case .malformed: return "アプリとのやりとりの形が違う"
+        }
+    }
+}
+
+public enum AgentSocket {
+    public static let maxMessageBytes = 256 * 1024
+
+    public static func defaultPath(for store: VaultStore) -> String {
+        store.url.deletingLastPathComponent().appendingPathComponent("agent.sock").path
+    }
+
+    static func makeAddress(_ path: String) throws -> sockaddr_un {
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let capacity = MemoryLayout.size(ofValue: address.sun_path)
+        guard bytes.count < capacity else { throw AgentError.socketPathTooLong(path) }
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            for (i, byte) in bytes.enumerated() { buffer[i] = byte }
+            buffer[bytes.count] = 0
+        }
+        return address
+    }
+
+    static func makeSocket() throws -> Int32 {
+        #if canImport(Darwin)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        #else
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
+        guard fd >= 0 else { throw AgentError.system("socket", errno) }
+        return fd
+    }
+
+    static func withAddress<T>(_ address: inout sockaddr_un, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T {
+        withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+    }
+
+    static func setTimeout(_ fd: Int32, seconds: Int) {
+        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        data.withUnsafeBytes { buffer -> Bool in
+            var offset = 0
+            while offset < buffer.count {
+                #if canImport(Darwin)
+                let n = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                #else
+                let n = Glibc.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                #endif
+                if n <= 0 { return false }
+                offset += n
+            }
+            return true
+        }
+    }
+
+    static func readLine(_ fd: Int32) -> Data? {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while data.count <= maxMessageBytes {
+            #if canImport(Darwin)
+            let n = Darwin.read(fd, &buffer, buffer.count)
+            #else
+            let n = Glibc.read(fd, &buffer, buffer.count)
+            #endif
+            if n <= 0 { return nil }
+            if let newline = buffer[0..<n].firstIndex(of: UInt8(ascii: "\n")) {
+                data.append(contentsOf: buffer[0..<newline])
+                return data
+            }
+            data.append(contentsOf: buffer[0..<n])
+        }
+        return nil
+    }
+
+    static func peer(of fd: Int32) -> AgentPeer? {
+        #if canImport(Darwin)
+        var uid: uid_t = 0
+        var gid: gid_t = 0
+        guard getpeereid(fd, &uid, &gid) == 0 else { return nil }
+        var pid: pid_t = 0
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 else { return nil }
+        return AgentPeer(uid: uid, pid: pid)
+        #else
+        var credentials: (Int32, UInt32, UInt32) = (0, 0, 0)
+        var length = socklen_t(MemoryLayout<(Int32, UInt32, UInt32)>.size)
+        guard getsockopt(fd, SOL_SOCKET, 17, &credentials, &length) == 0 else { return nil }
+        return AgentPeer(uid: uid_t(credentials.1), pid: pid_t(credentials.0))
+        #endif
+    }
+}
+
+public struct AgentClient: Sendable {
+    public let path: String
+    public var timeoutSeconds: Int
+
+    public init(path: String, timeoutSeconds: Int = 120) {
+        self.path = path
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    public func send(_ request: AgentRequest) throws -> AgentResponse? {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        var address = try AgentSocket.makeAddress(path)
+        let fd = try AgentSocket.makeSocket()
+        defer { close(fd) }
+        let connected = AgentSocket.withAddress(&address) { connect(fd, $0, $1) }
+        guard connected == 0 else { return nil }
+        AgentSocket.setTimeout(fd, seconds: timeoutSeconds)
+        var payload = try JSONEncoder().encode(request)
+        payload.append(UInt8(ascii: "\n"))
+        guard AgentSocket.writeAll(fd, payload), let line = AgentSocket.readLine(fd) else {
+            throw AgentError.malformed
+        }
+        do {
+            return try JSONDecoder().decode(AgentResponse.self, from: line)
+        } catch {
+            throw AgentError.malformed
+        }
+    }
+}
+
+public final class AgentServer: @unchecked Sendable {
+    public typealias Handler = @Sendable (AgentRequest, AgentPeer, @escaping @Sendable (AgentResponse) -> Void) -> Void
+
+    public let path: String
+    let handler: Handler
+    private let lock = NSLock()
+    private var listener: Int32 = -1
+
+    public init(path: String, handler: @escaping Handler) {
+        self.path = path
+        self.handler = handler
+    }
+
+    public func start() throws {
+        var address = try AgentSocket.makeAddress(path)
+        unlink(path)
+        let fd = try AgentSocket.makeSocket()
+        let previous = umask(0o077)
+        let bound = AgentSocket.withAddress(&address) { bind(fd, $0, $1) }
+        umask(previous)
+        guard bound == 0 else {
+            let code = errno
+            close(fd)
+            throw AgentError.system("bind", code)
+        }
+        chmod(path, 0o600)
+        guard listen(fd, 16) == 0 else {
+            let code = errno
+            close(fd)
+            throw AgentError.system("listen", code)
+        }
+        lock.lock()
+        listener = fd
+        lock.unlock()
+        let thread = Thread { [weak self] in self?.acceptLoop(fd) }
+        thread.name = "password-manager.agent"
+        thread.start()
+    }
+
+    public func stop() {
+        lock.lock()
+        let running = listener >= 0
+        listener = -1
+        lock.unlock()
+        if running { unlink(path) }
+    }
+
+    public var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return listener >= 0
+    }
+
+    func acceptLoop(_ fd: Int32) {
+        defer { close(fd) }
+        while true {
+            lock.lock()
+            let active = listener == fd
+            lock.unlock()
+            guard active else { return }
+            var waiting = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&waiting, 1, 200)
+            if ready <= 0 { continue }
+            let client = accept(fd, nil, nil)
+            if client < 0 { continue }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.serve(client)
+            }
+        }
+    }
+
+    func serve(_ client: Int32) {
+        AgentSocket.setTimeout(client, seconds: 120)
+        let respond: @Sendable (AgentResponse) -> Void = { response in
+            var data = (try? JSONEncoder().encode(response)) ?? Data()
+            data.append(UInt8(ascii: "\n"))
+            _ = AgentSocket.writeAll(client, data)
+            close(client)
+        }
+        guard let peer = AgentSocket.peer(of: client), peer.uid == getuid() else {
+            respond(AgentResponse(status: .denied, message: "別のユーザーからの接続は受けない"))
+            return
+        }
+        guard let line = AgentSocket.readLine(client),
+              let request = try? JSONDecoder().decode(AgentRequest.self, from: line),
+              request.version == 1
+        else {
+            respond(AgentResponse(status: .error, message: AgentError.malformed.localizedDescription))
+            return
+        }
+        handler(request, peer, respond)
+    }
+}

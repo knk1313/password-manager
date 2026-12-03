@@ -10,6 +10,12 @@ public protocol ClipboardWriter {
     func copy(_ value: String, clearAfter seconds: Int) throws
 }
 
+public protocol AgentConnecting {
+    func send(_ request: AgentRequest) throws -> AgentResponse?
+}
+
+extension AgentClient: AgentConnecting {}
+
 public struct CLIEnvironment {
     public var readStdin: () -> Data
     public var writeOut: (String) -> Void
@@ -26,6 +32,7 @@ public struct CLIEnvironment {
     public var iterations: Int
     public var minimumIterations: Int
     public var readFile: (String) throws -> String
+    public var agent: AgentConnecting?
     public var version: String
 
     public init(
@@ -44,6 +51,7 @@ public struct CLIEnvironment {
         iterations: Int = KDFParameters.defaultIterations,
         minimumIterations: Int = KDFParameters.minimumIterations,
         readFile: @escaping (String) throws -> String = { try String(contentsOfFile: $0, encoding: .utf8) },
+        agent: AgentConnecting? = nil,
         version: String
     ) {
         self.readStdin = readStdin
@@ -61,8 +69,14 @@ public struct CLIEnvironment {
         self.iterations = iterations
         self.minimumIterations = minimumIterations
         self.readFile = readFile
+        self.agent = agent
         self.version = version
     }
+}
+
+struct AgentDenied: Error, LocalizedError {
+    let message: String?
+    var errorDescription: String? { message ?? "Password Manager アプリで許可されなかった" }
 }
 
 public struct CLI {
@@ -173,6 +187,38 @@ public struct CLI {
         return (session, key)
     }
 
+    func resolve(_ references: [SecretReference], command: String) throws -> [Result<String, Error>] {
+        if let agent = env.agent,
+           let response = try? agent.send(AgentRequest(references: references.map(\.description), command: command)) {
+            switch response.status {
+            case .ok:
+                if let values = response.values, values.count == references.count {
+                    return zip(references, values).map { pair -> Result<String, Error> in
+                        guard let value = pair.1 else {
+                            return .failure(ReferenceError.fieldNotFound(pair.0.description))
+                        }
+                        return .success(value)
+                    }
+                }
+            case .denied:
+                throw AgentDenied(message: response.message)
+            case .error:
+                if let message = response.message { throw UsageError(message: message) }
+            case .locked:
+                env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
+            }
+        }
+        let (session, _) = try unlock()
+        let now = env.now()
+        return references.map { reference -> Result<String, Error> in
+            Result { try reference.resolve(in: session.contents, at: now) }
+        }
+    }
+
+    func resolveOne(_ reference: SecretReference, command: String) throws -> String {
+        try resolve([reference], command: command)[0].get()
+    }
+
     func readSecretValue(label: String) throws -> String {
         if !env.stdinIsTTY {
             var text = String(decoding: env.readStdin(), as: UTF8.self)
@@ -235,16 +281,14 @@ public struct CLI {
         let parsed = try parseArguments(args, values: ["field"], flags: ["copy"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "get には項目を1つ渡す") }
         let reference = SecretReference(item: parsed.positionals[0], field: parsed.value("field") ?? "password")
-        let (session, _) = try unlock()
-        try output(reference.resolve(in: session.contents, at: env.now()), copy: parsed.has("copy"))
+        try output(resolveOne(reference, command: "pm get"), copy: parsed.has("copy"))
     }
 
     func cmdRead(_ args: [String]) throws {
         let parsed = try parseArguments(args, flags: ["copy"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "read には参照を1つ渡す") }
         let reference = try SecretReference(parsing: parsed.positionals[0])
-        let (session, _) = try unlock()
-        try output(reference.resolve(in: session.contents, at: env.now()), copy: parsed.has("copy"))
+        try output(resolveOne(reference, command: "pm read"), copy: parsed.has("copy"))
     }
 
     static func category(_ name: String?) throws -> ItemCategory {
@@ -459,15 +503,16 @@ public struct CLI {
         }
         var secrets: [String] = []
         if !references.isEmpty {
-            let (session, _) = try unlock()
+            let keys = references.keys.sorted()
+            let results = try resolve(keys.map { references[$0]! }, command: "pm run " + command.joined(separator: " "))
             var missing: [String] = []
-            for (key, reference) in references {
-                do {
-                    let value = try reference.resolve(in: session.contents, at: env.now())
+            for (key, result) in zip(keys, results) {
+                switch result {
+                case .success(let value):
                     environment[key] = value
                     if !value.isEmpty { secrets.append(value) }
-                } catch {
-                    missing.append("\(key)（\(reference)）")
+                case .failure:
+                    missing.append("\(key)（\(references[key]!)）")
                 }
             }
             if !missing.isEmpty {
