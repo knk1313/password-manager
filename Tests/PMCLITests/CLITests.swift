@@ -595,6 +595,39 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(h.err.contains("pm://nothing/here"))
     }
 
+    func testFoldersKeepSameTitlesApart() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("folder", "create", "Work", "--no-autofill", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("add", "GitHub", "--category", "api", "--folder", "Work", answers: [pw], stdin: "dummy-token-work"), 0, h.err)
+        XCTAssertEqual(h.run("add", "GitHub", "--category", "api", answers: [pw], stdin: "dummy-token-personal"), 0, h.err)
+        XCTAssertEqual(h.run("add", "GitHub", "--category", "api", "--folder", "Work", answers: [pw], stdin: "dummy-again"), 2)
+        XCTAssertEqual(h.run("add", "X", "--folder", "Nope", answers: [pw], stdin: "dummy-x"), 1)
+
+        XCTAssertEqual(h.run("get", "GitHub", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains("Work/GitHub"), h.err)
+        XCTAssertEqual(h.run("get", "Work/GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-token-work")
+        XCTAssertEqual(h.run("read", "pm://個人/GitHub/password", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-token-personal")
+
+        XCTAssertEqual(h.run("set", "Work/NPM", "token", "--create", answers: [pw], stdin: "dummy-npm"), 0, h.err)
+        h.run("ls", "--folder", "Work", answers: [pw])
+        XCTAssertEqual(h.out.split(separator: "\n").map { $0.split(separator: "\t")[0] }, ["GitHub", "NPM"])
+        h.run("folder", answers: [pw])
+        XCTAssertEqual(h.out, "個人\t1\tautofill\nWork\t2\tno-autofill\n")
+
+        XCTAssertEqual(h.run("folder", "rm", "Work", answers: [pw]), 1)
+        XCTAssertEqual(h.run("mv", "GitHub", "個人", answers: [pw]), 1)
+        XCTAssertEqual(h.run("mv", "Work/NPM", "個人", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("folder", "rename", "Work", "Job", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("folder", "autofill", "Job", "on", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("rm", "Job/GitHub", "--permanent", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("folder", "rm", "Job", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("folder", "rm", "個人", answers: [pw]), 1)
+        h.run("folder", answers: [pw])
+        XCTAssertEqual(h.out, "個人\t2\tautofill\n")
+    }
+
     func testRemoveMovesToTrashOrArchive() throws {
         let h = try initialized()
         h.run("add", "Old", answers: [pw], stdin: "dummy-old")

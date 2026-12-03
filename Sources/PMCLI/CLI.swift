@@ -116,7 +116,7 @@ public struct CLI {
 
     使い方:
       pm init                                保管庫を作り、Secret Key を発行する
-      pm ls [検索語] [--archived]             項目の一覧（値は出さない）
+      pm ls [検索語] [--archived] [--folder F] 項目の一覧（値は出さない）
       pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・public-key・カスタムフィールド名）
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
@@ -124,8 +124,12 @@ public struct CLI {
                                              C は login・password・api・note・ssh・document・card・identity・db・server・wifi（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
                                              --sign-in-with google:メール で、パスワードでなく Google などでサインインするログインにする
+                                             --folder F でフォルダに入れる（項目は pm://F/項目/フィールド でも指せる）
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
+      pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
+      pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]
+                                             フォルダを作る・変える・消す（autofill off で Chrome に出さない）
       pm trash [restore 項目 | empty]          最近削除した項目を出す / 元に戻す / 全部完全に消す
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
       pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
@@ -185,6 +189,8 @@ public struct CLI {
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
             case "trash": try cmdTrash(rest)
+            case "mv": try cmdMove(rest)
+            case "folder": try cmdFolder(rest)
             case "attach": try cmdAttach(rest)
             case "inject": try cmdInject(rest)
             case "expire": try cmdExpire(rest)
@@ -334,10 +340,14 @@ public struct CLI {
     }
 
     func cmdList(_ args: [String]) throws {
-        let parsed = try parseArguments(args, flags: ["archived"])
+        let parsed = try parseArguments(args, values: ["folder"], flags: ["archived"])
         guard parsed.positionals.count <= 1 else { throw UsageError(message: "ls に渡せる検索語は1つ") }
         let (session, _) = try unlock()
-        let items = parsed.has("archived") ? session.contents.archivedItems : session.contents.activeItems
+        var items = parsed.has("archived") ? session.contents.archivedItems : session.contents.activeItems
+        if let name = parsed.value("folder") {
+            let folderID = try session.contents.resolveFolder(name)
+            items = items.filter { session.contents.normalizedFolderID($0.folderID) == folderID }
+        }
         let query = parsed.positionals.first ?? ""
         for item in items.filter({ $0.matches(query) }).sorted(by: { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) {
             env.writeOut("\(item.title)\t\(item.category.rawValue)\t\(item.username)\t\(item.id.uuidString.lowercased())\n")
@@ -377,7 +387,7 @@ public struct CLI {
 
     func cmdAdd(_ args: [String]) throws {
         let parsed = try parseArguments(
-            args, values: ["category", "username", "url", "tag", "length", "file", "expires", "sign-in-with"], flags: ["generate"]
+            args, values: ["category", "username", "url", "tag", "length", "file", "expires", "sign-in-with", "folder"], flags: ["generate"]
         )
         let expiresAt = try parsed.value("expires").map(CLI.expiryDate)
         guard parsed.positionals.count == 1 else { throw UsageError(message: "add にはタイトルを1つ渡す") }
@@ -420,7 +430,8 @@ public struct CLI {
         let (session, _) = try unlock()
         let title = parsed.positionals[0]
         try session.modify { contents in
-            if contents.activeItems.contains(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
+            let folderID = try parsed.value("folder").map { try contents.resolveFolder($0) } ?? nil
+            if contents.items(inFolder: folderID).contains(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
                 throw UsageError(message: "\(title) はすでにある（値を変えるなら pm set）")
             }
             if let duplicate = Dictionary(grouping: attachments, by: \.name).first(where: { $0.value.count > 1 }) {
@@ -437,7 +448,8 @@ public struct CLI {
                 createdAt: env.now(),
                 expiresAt: expiresAt,
                 attachments: attachments,
-                signInWith: signInWith
+                signInWith: signInWith,
+                folderID: folderID
             ))
             try contents.checkAttachmentLimits()
         }
@@ -464,7 +476,8 @@ public struct CLI {
                 item = try contents.find(title)
             } catch VaultError.itemNotFound {
                 guard parsed.has("create") else { throw VaultError.itemNotFound(title) }
-                item = Item(category: .apiCredential, title: title, createdAt: env.now())
+                let path = contents.splitFolderPath(title)
+                item = Item(category: .apiCredential, title: path.title, createdAt: env.now(), folderID: path.folderID)
                 contents.add(item)
                 created = true
             }
@@ -638,6 +651,58 @@ public struct CLI {
             env.writeErr("\(item.title) をアーカイブに移した\n")
         } else {
             env.writeErr("\(item.title) を最近削除した項目に移した（30日で消える。戻すときは pm trash restore）\n")
+        }
+    }
+
+    func cmdMove(_ args: [String]) throws {
+        guard args.count == 2 else { throw UsageError(message: "pm mv 項目 フォルダ") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(args[0])
+        let folderID = try session.contents.resolveFolder(args[1])
+        let date = env.now()
+        try session.modify { try $0.moveItem(item.id, toFolder: folderID, at: date) }
+        env.writeErr("\(item.title) を\(session.contents.folder(id: folderID)?.name ?? Folder.personalName)に移した\n")
+    }
+
+    func cmdFolder(_ args: [String]) throws {
+        let usage = UsageError(message: "pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]")
+        let (session, _) = try unlock()
+        func existing(_ name: String) throws -> UUID {
+            guard let id = try session.contents.resolveFolder(name) else { throw FolderError.personal }
+            return id
+        }
+        switch args.first {
+        case nil, "ls":
+            guard args.count <= 1 else { throw usage }
+            let contents = session.contents
+            env.writeOut("\(Folder.personalName)\t\(contents.items(inFolder: nil).count)\tautofill\n")
+            for folder in contents.sortedFolders {
+                env.writeOut("\(folder.name)\t\(contents.items(inFolder: folder.id).count)\t\(folder.autofill ? "autofill" : "no-autofill")\n")
+            }
+        case "create":
+            let parsed = try parseArguments(Array(args.dropFirst()), flags: ["no-autofill"])
+            guard parsed.positionals.count == 1 else { throw usage }
+            let date = env.now()
+            var created: Folder?
+            try session.modify { created = try $0.createFolder(named: parsed.positionals[0], autofill: !parsed.has("no-autofill"), at: date) }
+            env.writeErr("フォルダ「\(created?.name ?? "")」を作った\n")
+        case "rename":
+            guard args.count == 3 else { throw usage }
+            let id = try existing(args[1])
+            try session.modify { try $0.renameFolder(id, to: args[2]) }
+            env.writeErr("フォルダ「\(args[1])」を「\(session.contents.folder(id: id)?.name ?? args[2])」にした\n")
+        case "autofill":
+            guard args.count == 3, ["on", "off"].contains(args[2]) else { throw usage }
+            let id = try existing(args[1])
+            try session.modify { try $0.setFolderAutofill(id, args[2] == "on") }
+            env.writeErr(args[2] == "on" ? "「\(args[1])」の項目を Chrome に出す\n" : "「\(args[1])」の項目を Chrome に出さない\n")
+        case "rm":
+            guard args.count == 2 else { throw usage }
+            let id = try existing(args[1])
+            try session.modify { try $0.deleteFolder(id) }
+            env.writeErr("フォルダ「\(args[1])」を消した\n")
+        default:
+            throw usage
         }
     }
 

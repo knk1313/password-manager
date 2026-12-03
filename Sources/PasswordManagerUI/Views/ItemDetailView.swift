@@ -176,7 +176,7 @@ struct ItemDetailView: View {
                 Text(item.title)
                     .font(.title.bold())
                     .textSelection(.enabled)
-                Text(item.category.displayName)
+                Text(model.contents.folders.isEmpty ? item.category.displayName : "\(item.category.displayName)・\(model.contents.folderName(of: item))")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -351,6 +351,14 @@ struct ItemEditView: View {
             Form {
                 Section {
                     TextField("タイトル", text: $draft.title)
+                    if !model.contents.folders.isEmpty {
+                        Picker("フォルダ", selection: $draft.folderID) {
+                            Text(Folder.personalName).tag(UUID?.none)
+                            ForEach(model.contents.sortedFolders) { folder in
+                                Text(folder.name).tag(UUID?.some(folder.id))
+                            }
+                        }
+                    }
                     if draft.category == .login {
                         signInSection
                     }

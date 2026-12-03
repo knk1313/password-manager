@@ -167,7 +167,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         case .fill:
             guard let url = request.url, URLMatcher.isFillable(url),
                   let id = request.itemID.flatMap(UUID.init(uuidString:)),
-                  let item = contents.item(id: id), item.isActive
+                  let item = contents.item(id: id), contents.isInBrowser(item)
             else {
                 return AgentResponse(status: .error, message: "項目が見つからない")
             }
@@ -193,7 +193,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")
             }
-            let items = contents.activeItems
+            let items = contents.browserItems
                 .filter { ItemTemplate.isForm($0.category) }
                 .filter { $0.category != .creditCard || URLMatcher.isSecure(url) }
                 .sorted {
@@ -205,7 +205,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         case .fillForm:
             guard let url = request.url, URLMatcher.isFillable(url),
                   let id = request.itemID.flatMap(UUID.init(uuidString:)),
-                  let item = contents.item(id: id), item.isActive, ItemTemplate.isForm(item.category)
+                  let item = contents.item(id: id), contents.isInBrowser(item), ItemTemplate.isForm(item.category)
             else {
                 return AgentResponse(status: .error, message: "項目が見つからない")
             }
@@ -228,7 +228,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         case .passkeyGet:
             guard let url = request.url, let passkey = request.passkey,
                   let id = request.itemID.flatMap(UUID.init(uuidString:)),
-                  let item = contents.item(id: id), item.isActive, let stored = item.passkey
+                  let item = contents.item(id: id), contents.isInBrowser(item), let stored = item.passkey
             else {
                 return AgentResponse(status: .error, message: PasskeyError.notFound.localizedDescription, errorName: "NotAllowedError")
             }

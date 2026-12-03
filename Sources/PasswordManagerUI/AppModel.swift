@@ -12,6 +12,7 @@ public enum SidebarSelection: Hashable {
     case watchtower
     case archive
     case trash
+    case folder(UUID?)
 }
 
 public enum SettingsKey {
@@ -403,6 +404,45 @@ public final class AppModel: ObservableObject {
         if selectedItemID == id { selectedItemID = nil }
     }
 
+    public var selectedFolderID: UUID? {
+        if case .folder(let id)? = sidebar { return contents.normalizedFolderID(id) }
+        return nil
+    }
+
+    @discardableResult
+    public func createFolder(named name: String, autofill: Bool = true) -> Bool {
+        let date = now()
+        var created: Folder?
+        mutate { created = try $0.createFolder(named: name, autofill: autofill, at: date) }
+        guard let created else { return false }
+        sidebar = .folder(created.id)
+        return true
+    }
+
+    @discardableResult
+    public func renameFolder(_ id: UUID, to name: String) -> Bool {
+        var renamed = false
+        mutate { contents in
+            try contents.renameFolder(id, to: name)
+            renamed = true
+        }
+        return renamed
+    }
+
+    public func setFolderAutofill(_ id: UUID, _ autofill: Bool) {
+        mutate { try $0.setFolderAutofill(id, autofill) }
+    }
+
+    public func deleteFolder(_ id: UUID) {
+        mutate { try $0.deleteFolder(id) }
+        if sidebar == .folder(id) { sidebar = .all }
+    }
+
+    public func moveItem(_ id: UUID, toFolder folderID: UUID?) {
+        let date = now()
+        mutate { try $0.moveItem(id, toFolder: folderID, at: date) }
+    }
+
     public func emptyTrash() {
         mutate { $0.emptyTrash() }
         if let selectedItemID, contents.item(id: selectedItemID) == nil { self.selectedItemID = nil }
@@ -559,6 +599,7 @@ public final class AppModel: ObservableObject {
         case .tag(let tag): base = contents.activeItems.filter { $0.tags.contains(tag) }
         case .archive: base = contents.archivedItems
         case .trash: base = contents.deletedItems
+        case .folder(let id): base = contents.items(inFolder: id)
         case .watchtower:
             let report = watchtower
             base = contents.activeItems.filter { !report.issues(for: $0.id).isEmpty }
