@@ -395,6 +395,7 @@ struct ItemEditView: View {
                             .popover(isPresented: $showGenerator, arrowEdge: .trailing) {
                                 GeneratorView(useLabel: "使う") { value in
                                     draft.password = value
+                                    model.rememberGenerated(value, site: draft.urls.first { !$0.isEmpty })
                                     showGenerator = false
                                 }
                                 .environmentObject(model)

@@ -704,6 +704,39 @@ public final class AppModel: ObservableObject {
         clipboard.copy(value, clearAfter: clipboardSeconds)
     }
 
+    public var generatedPasswords: [GeneratedPassword] {
+        let limit = now().addingTimeInterval(-VaultContents.generatedRetention)
+        return contents.generated.filter { $0.createdAt >= limit }
+    }
+
+    public func rememberGenerated(_ value: String, site: String? = nil) {
+        guard phase == .unlocked else { return }
+        let date = now()
+        mutate { $0.rememberGenerated(value, site: site, now: date) }
+    }
+
+    public func copyGenerated(_ value: String) {
+        copy(value)
+        rememberGenerated(value)
+    }
+
+    public func forgetGenerated(_ id: UUID) {
+        let date = now()
+        mutate { $0.forgetGenerated([id], at: date) }
+    }
+
+    public func forgetAllGenerated() {
+        let date = now()
+        mutate { $0.forgetAllGenerated(at: date) }
+    }
+
+    public func saveGeneratedAsLogin(_ entry: GeneratedPassword) {
+        guard phase == .unlocked else { return }
+        let item = contents.loginDraft(from: entry, now: now())
+        save(item)
+        open(item.id)
+    }
+
     public var watchtower: WatchtowerReport {
         Watchtower.analyze(contents.items, compromisedPasswords: compromisedPasswords, twoFactor: twoFactorDirectory, breaches: breachedSites)
     }

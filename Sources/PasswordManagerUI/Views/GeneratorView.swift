@@ -74,10 +74,14 @@ struct GeneratorView: View {
                     if let onUse {
                         onUse(value)
                     } else {
-                        model.copy(value)
+                        model.copyGenerated(value)
                     }
                 }
                 .keyboardShortcut(.defaultAction)
+            }
+            if onUse == nil && model.phase == .unlocked && !model.generatedPasswords.isEmpty {
+                Divider()
+                GeneratedHistoryView()
             }
         }
         .padding()

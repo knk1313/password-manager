@@ -295,13 +295,15 @@ public struct VaultContents: Codable, Equatable, Sendable {
     public var envMounts: [EnvMount]
     public var folders: [Folder]
     public var removed: [Tombstone]
+    public var generated: [GeneratedPassword]
 
-    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = [], folders: [Folder] = [], removed: [Tombstone] = []) {
+    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = [], folders: [Folder] = [], removed: [Tombstone] = [], generated: [GeneratedPassword] = []) {
         self.items = items
         self.revision = revision
         self.envMounts = envMounts
         self.folders = folders
         self.removed = removed
+        self.generated = generated
     }
 
     public init(from decoder: Decoder) throws {
@@ -311,6 +313,7 @@ public struct VaultContents: Codable, Equatable, Sendable {
         envMounts = try container.decodeIfPresent([EnvMount].self, forKey: .envMounts) ?? []
         folders = try container.decodeIfPresent([Folder].self, forKey: .folders) ?? []
         removed = try container.decodeIfPresent([Tombstone].self, forKey: .removed) ?? []
+        generated = try container.decodeIfPresent([GeneratedPassword].self, forKey: .generated) ?? []
     }
 
     public static let trashRetention: TimeInterval = 30 * 24 * 60 * 60

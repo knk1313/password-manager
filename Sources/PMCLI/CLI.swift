@@ -142,8 +142,10 @@ public struct CLI {
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
       pm detach 項目 名前                      項目からファイルを外す
       pm file 項目 [名前] [--out パス] [--force] 項目のファイルを出す（--out は 0600 で書く）
-      pm gen [--length N] [--no-symbols] [--memorable] [--pin]
-                                             パスワードを作って出す（保存しない）
+      pm gen [--length N] [--no-symbols] [--memorable] [--pin] [--remember [--site URL]]
+                                             パスワードを作って出す（--remember で作った履歴に残す）
+      pm gen history [--reveal] | 番号 | rm 番号 | clear
+                                             作ったパスワードの履歴（30日・50件まで）を出す、消す
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
@@ -878,8 +880,12 @@ public struct CLI {
     }
 
     func cmdGen(_ args: [String]) throws {
-        let parsed = try parseArguments(args, values: ["length"], flags: ["no-symbols", "memorable", "pin"])
+        if args.first == "history" { return try cmdGenHistory(Array(args.dropFirst())) }
+        let parsed = try parseArguments(args, values: ["length", "site"], flags: ["no-symbols", "memorable", "pin", "remember"])
         guard parsed.positionals.isEmpty else { throw UsageError(message: "gen は引数を取らない") }
+        if parsed.value("site") != nil && !parsed.has("remember") {
+            throw UsageError(message: "--site は --remember と一緒に使う")
+        }
         var options = GeneratorOptions()
         if parsed.has("memorable") { options.kind = .memorable }
         if parsed.has("pin") { options.kind = .pin; options.length = 6 }
@@ -888,7 +894,49 @@ public struct CLI {
             guard let length = Int(text) else { throw UsageError(message: "--length は数にする") }
             if options.kind == .memorable { options.wordCount = length } else { options.length = length }
         }
-        env.writeOut(PasswordGenerator.generate(options) + "\n")
+        let value = PasswordGenerator.generate(options)
+        if parsed.has("remember") {
+            let (session, _) = try unlock()
+            let now = env.now()
+            try session.modify { $0.rememberGenerated(value, site: parsed.value("site"), now: now) }
+        }
+        env.writeOut(value + "\n")
+    }
+
+    func cmdGenHistory(_ args: [String]) throws {
+        let usage = "pm gen history [--reveal] | pm gen history 番号 | pm gen history rm 番号 | pm gen history clear"
+        let parsed = try parseArguments(args, flags: ["reveal"])
+        let (session, _) = try unlock()
+        let now = env.now()
+        try session.modify { $0.pruneGenerated(now: now) }
+        let entries = session.contents.generated
+        func entry(_ text: String) throws -> GeneratedPassword {
+            guard let number = Int(text), entries.indices.contains(number - 1) else {
+                throw UsageError(message: "番号は pm gen history の一覧から選ぶ（1〜\(entries.count)）")
+            }
+            return entries[number - 1]
+        }
+        switch parsed.positionals.first {
+        case nil:
+            if entries.isEmpty { env.writeErr("作ったパスワードの履歴はない（pm gen --remember で残す）\n") }
+            for (offset, item) in entries.enumerated() {
+                let value = parsed.has("reveal") ? item.value : String(repeating: "•", count: 8)
+                let state = session.contents.isSaved(item) ? "保存済み" : "未保存"
+                env.writeOut("\(offset + 1)\t\(CLI.historyDate(item.createdAt))\t\(state)\t\(item.site ?? "-")\t\(value)\n")
+            }
+        case "rm":
+            guard parsed.positionals.count == 2 else { throw UsageError(message: usage) }
+            let target = try entry(parsed.positionals[1])
+            try session.modify { $0.forgetGenerated([target.id], at: now) }
+            env.writeErr("履歴から消した\n")
+        case "clear":
+            guard parsed.positionals.count == 1 else { throw UsageError(message: usage) }
+            try session.modify { $0.forgetAllGenerated(at: now) }
+            env.writeErr("履歴を空にした\n")
+        case let text?:
+            guard parsed.positionals.count == 1 else { throw UsageError(message: usage) }
+            env.writeOut(try entry(text).value + "\n")
+        }
     }
 
     func cmdOTP(_ args: [String]) throws {

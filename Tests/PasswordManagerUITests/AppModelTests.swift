@@ -407,6 +407,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(makeModel().itemSort, .recentlyUsed)
     }
 
+    func testGeneratedPasswordsAreKeptUntilSavedOrForgotten() async throws {
+        let model = await makeUnlockedModel()
+        model.copyGenerated("dummy-generated-one")
+        model.rememberGenerated("dummy-generated-two", site: "https://dummy.example.com/join")
+        XCTAssertEqual(model.generatedPasswords.map(\.value), ["dummy-generated-two", "dummy-generated-one"])
+
+        let entry = try XCTUnwrap(model.generatedPasswords.first)
+        model.saveGeneratedAsLogin(entry)
+        let saved = try XCTUnwrap(model.contents.activeItems.first { $0.password == "dummy-generated-two" })
+        XCTAssertEqual(saved.title, "dummy.example.com")
+        XCTAssertEqual(model.selectedItemID, saved.id)
+        XCTAssertTrue(model.contents.isSaved(entry))
+
+        model.lock()
+        model.rememberGenerated("dummy-while-locked")
+        await model.unlock(password: password)
+        XCTAssertEqual(model.generatedPasswords.count, 2)
+
+        model.forgetGenerated(entry.id)
+        XCTAssertEqual(model.generatedPasswords.map(\.value), ["dummy-generated-one"])
+        model.forgetAllGenerated()
+        XCTAssertTrue(model.generatedPasswords.isEmpty)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))
