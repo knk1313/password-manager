@@ -5,7 +5,7 @@ import Crypto
 #endif
 import Foundation
 
-public struct Passkey: Codable, Equatable, Sendable {
+public struct Passkey: Codable, Hashable, Sendable {
     public var credentialID: Data
     public var rpID: String
     public var userHandle: Data
