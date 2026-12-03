@@ -127,6 +127,21 @@ struct ItemListView: View {
                         .contextMenu { ItemContextMenu(item: item) }
                 }
             }
+            .toolbar {
+                ToolbarItem {
+                    Menu {
+                        Picker("並べ方", selection: $model.itemSort) {
+                            ForEach(ItemSort.allCases, id: \.self) { order in
+                                Text(order.label).tag(order)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("並べ方", systemImage: "arrow.up.arrow.down")
+                    }
+                    .help("並べ方（\(model.itemSort.label)）")
+                }
+            }
             .overlay {
                 if items.isEmpty {
                     ContentUnavailableView(
@@ -174,16 +189,16 @@ struct ItemContextMenu: View {
 
     var body: some View {
         if !item.username.isEmpty {
-            Button("ユーザー名をコピー") { model.copy(item.username) }
+            Button("ユーザー名をコピー") { model.copy(item.username, from: item.id) }
         }
         if !item.password.isEmpty {
-            Button("パスワードをコピー") { model.copy(item.password) }
+            Button("パスワードをコピー") { model.copy(item.password, from: item.id) }
             if item.category != .sshKey {
                 Button("パスワードを大きく表示") { model.showLargeType("\(item.title) のパスワード", item.password) }
             }
         }
         if let totp = TOTPConfiguration(parsing: item.totp) {
-            Button("ワンタイムパスワードをコピー") { model.copy(totp.code(at: Date())) }
+            Button("ワンタイムパスワードをコピー") { model.copy(totp.code(at: Date()), from: item.id) }
         }
         Divider()
         if item.isDeleted {
