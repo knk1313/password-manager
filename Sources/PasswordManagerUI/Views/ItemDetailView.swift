@@ -173,10 +173,20 @@ struct ItemDetailView: View {
     @ViewBuilder
     var fields: some View {
         let hasFields = !item.username.isEmpty || !item.password.isEmpty || !item.urls.isEmpty
-            || !item.totp.isEmpty || !item.customFields.isEmpty
+            || !item.totp.isEmpty || !item.customFields.isEmpty || item.signInWith != nil
         if hasFields {
             GroupBox {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let signIn = item.signInWith {
+                        HStack {
+                            FieldRow(label: "サインイン", value: signIn.displayText)
+                            if let login = model.contents.providerLogin(for: item) {
+                                Button("\(signIn.provider.displayName) の項目") { model.selectedItemID = login.id }
+                                    .buttonStyle(.link)
+                            }
+                        }
+                        Divider()
+                    }
                     if !item.username.isEmpty {
                         FieldRow(label: "ユーザー名", value: item.username)
                         Divider()
@@ -219,6 +229,23 @@ struct ItemDetailView: View {
                     }
                 }
                 .padding(.horizontal, 4)
+            }
+        }
+        let linked = model.contents.itemsSigningIn(with: item)
+        if !linked.isEmpty {
+            GroupBox("このアカウントでサインインするサービス（\(linked.count)）") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(linked) { service in
+                        Button {
+                            model.selectedItemID = service.id
+                        } label: {
+                            Label(service.title, systemImage: service.category.symbolName)
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
             }
         }
         if let payload = item.wifiQRPayload, let image = QRCodeImage.make(payload) {
@@ -288,12 +315,16 @@ struct ItemEditView: View {
             Form {
                 Section {
                     TextField("タイトル", text: $draft.title)
-                    if [.login, .apiCredential, .database, .server].contains(draft.category) {
+                    if draft.category == .login {
+                        signInSection
+                    }
+                    if [.login, .apiCredential, .database, .server].contains(draft.category) && draft.signInWith == nil {
                         TextField("ユーザー名", text: $draft.username)
                     }
                     if draft.category == .sshKey {
                         sshKeySection
-                    } else if draft.category != .secureNote && draft.category != .document && !ItemTemplate.isForm(draft.category) {
+                    } else if draft.category != .secureNote && draft.category != .document && !ItemTemplate.isForm(draft.category)
+                                && draft.signInWith == nil {
                         HStack {
                             RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
                             Button {
@@ -438,6 +469,57 @@ struct ItemEditView: View {
     }
 
     @ViewBuilder
+    var signInProvider: Binding<SignInProvider?> {
+        Binding(
+            get: { draft.signInWith?.provider },
+            set: { provider in
+                guard let provider else {
+                    draft.signInWith = nil
+                    return
+                }
+                let account = draft.signInWith?.account ?? model.contents.accountSuggestions(for: provider).first ?? ""
+                draft.signInWith = SignInWith(provider: provider, account: account)
+                draft.password = ""
+                draft.username = ""
+            }
+        )
+    }
+
+    var signInAccount: Binding<String> {
+        Binding(
+            get: { draft.signInWith?.account ?? "" },
+            set: { draft.signInWith?.account = $0 }
+        )
+    }
+
+    @ViewBuilder
+    var signInSection: some View {
+        Picker("サインイン方法", selection: signInProvider) {
+            Text("パスワード").tag(SignInProvider?.none)
+            ForEach(SignInProvider.allCases) { provider in
+                Text(provider.displayName).tag(SignInProvider?.some(provider))
+            }
+        }
+        if let provider = draft.signInWith?.provider {
+            HStack {
+                TextField("\(provider.displayName) のアカウント", text: signInAccount)
+                let suggestions = model.contents.accountSuggestions(for: provider)
+                if !suggestions.isEmpty {
+                    Menu {
+                        ForEach(suggestions, id: \.self) { account in
+                            Button(account) { draft.signInWith?.account = account }
+                        }
+                    } label: {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("保管庫にあるアカウントから選ぶ")
+                }
+            }
+        }
+    }
+
     var sshKeySection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("秘密鍵（OpenSSH 形式）").font(.caption).foregroundStyle(.secondary)

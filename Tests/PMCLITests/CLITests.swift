@@ -669,6 +669,20 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("env", "bogus"), 2)
     }
 
+    func testSignInWithItemsAreGroupedByAccount() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Notion", "--sign-in-with", "google:dummy@gmail.com", "--url", "https://notion.so", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("add", "Figma", "--sign-in-with", "google:dummy@gmail.com", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("add", "Music", "--sign-in-with", "apple:dummy@icloud.com", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("add", "Bad", "--sign-in-with", "dummy-provider:x"), 2)
+        XCTAssertEqual(h.run("add", "Bad", "--category", "note", "--sign-in-with", "google:x"), 2)
+
+        XCTAssertEqual(h.run("sign-ins", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "Apple（dummy@icloud.com）\n  Music\t\nGoogle（dummy@gmail.com）\n  Figma\t\n  Notion\thttps://notion.so\n")
+        XCTAssertEqual(h.run("sign-ins", "apple", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "Apple（dummy@icloud.com）\n  Music\t\n")
+    }
+
     func testShellPluginsPassTokensToKnownCLIs() throws {
         let h = try initialized()
         let configURL = h.directory.appendingPathComponent("plugins.json")
