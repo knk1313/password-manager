@@ -228,6 +228,42 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("expiring", "--days", "-1"), 2)
     }
 
+    func testInjectFillsTemplates() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("set", "myapp", "GITHUB_TOKEN", "--create", answers: [pw], stdin: "dummy-gh-token\n"), 0, h.err)
+        h.files["config.yml.tpl"] = "github:\n  token: {{ pm://myapp/GITHUB_TOKEN }}\n  name: {{ .Values.name }}\n"
+
+        XCTAssertEqual(h.run("inject", "--in", "config.yml.tpl", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "github:\n  token: dummy-gh-token\n  name: {{ .Values.name }}\n")
+
+        XCTAssertEqual(h.run("inject", answers: [pw], stdin: "{{ pm://myapp/GITHUB_TOKEN }}"), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-gh-token")
+
+        let out = h.directory.appendingPathComponent("config.yml").path
+        XCTAssertEqual(h.run("inject", "--in", "config.yml.tpl", "--out", out, answers: [pw]), 0, h.err)
+        XCTAssertTrue(String(decoding: FileManager.default.contents(atPath: out) ?? Data(), as: UTF8.self).contains("dummy-gh-token"))
+        let permissions = try FileManager.default.attributesOfItem(atPath: out)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertEqual(h.run("inject", "--in", "config.yml.tpl", "--out", out), 2)
+        XCTAssertTrue(h.err.contains("--force"))
+        XCTAssertEqual(h.run("inject", "--in", "config.yml.tpl", "--out", out, "--force", answers: [pw]), 0, h.err)
+
+        h.files["broken.tpl"] = "ok\n{{ pm://myapp/NOPE }} {{ pm://other/X }}"
+        XCTAssertEqual(h.run("inject", "--in", "broken.tpl", answers: [pw]), 2)
+        XCTAssertTrue(h.err.contains("pm://myapp/NOPE, pm://other/X"))
+        XCTAssertEqual(h.out, "")
+        h.files["unclosed.tpl"] = "{{ pm://myapp/GITHUB_TOKEN"
+        XCTAssertEqual(h.run("inject", "--in", "unclosed.tpl"), 2)
+        XCTAssertTrue(h.err.contains("unclosed.tpl: 1行目"))
+        XCTAssertEqual(h.run("inject"), 2)
+
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-from-app"]))
+        h.agent = agent
+        XCTAssertEqual(h.run("inject", stdin: "x={{ pm://myapp/GITHUB_TOKEN }}"), 0, h.err)
+        XCTAssertEqual(h.out, "x=dummy-from-app")
+        XCTAssertEqual(agent.requests, [AgentRequest(references: ["pm://myapp/GITHUB_TOKEN"], command: "pm inject")])
+    }
+
     func testFileComesFromTheAppWhenUnlocked() throws {
         let h = try initialized()
         let agent = FakeAgent(AgentResponse(status: .ok, file: AgentFile(name: ".env", data: Data("dummy-from-app".utf8))))

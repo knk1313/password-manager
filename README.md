@@ -103,6 +103,14 @@ pm run --env-file .env -- npm run dev
 pbpaste | pm set myapp GITHUB_TOKEN --create
 ```
 
+### 設定ファイルに埋め込む
+
+`.env` 以外の設定ファイルは、`{{ pm://項目/フィールド }}` を書いたひな形を作り、`pm inject` で値を入れる。ひな形は Git に入れてよい。書き出したファイルは本人だけが読める（0600）。`{{ }}` の中が `pm://` でなければそのまま残す。
+
+```bash
+pm inject --in config.yml.tpl --out config.yml
+```
+
 ### そのほか
 
 | コマンド | すること |

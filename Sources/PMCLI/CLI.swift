@@ -137,6 +137,7 @@ public struct CLI {
       pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
       pm run [--env-file F]... [--mask] -- CMD [ARGS...]
                                              pm:// の参照を解決して CMD を実行する
+      pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
       pm passwd                              マスターパスワードを変える
       pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
       pm backup                              いまの保管庫のバックアップを作る（保存のたびに1日1回は自動で作る）
@@ -173,6 +174,7 @@ public struct CLI {
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
             case "attach": try cmdAttach(rest)
+            case "inject": try cmdInject(rest)
             case "expire": try cmdExpire(rest)
             case "expiring": try cmdExpiring(rest)
             case "detach": try cmdDetach(rest)
@@ -711,6 +713,52 @@ public struct CLI {
             return try env.runner.runMasked(command, environment: environment, secrets: secrets)
         }
         return try env.runner.exec(command, environment: environment)
+    }
+
+    func cmdInject(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["in", "out"], flags: ["force"])
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "inject はひな形を --in か標準入力で受け取る") }
+        if parsed.has("force") && parsed.value("out") == nil {
+            throw UsageError(message: "--force は --out と一緒に使う")
+        }
+        let text: String
+        if let path = parsed.value("in") {
+            text = try env.readFile(path)
+        } else {
+            guard !env.stdinIsTTY else { throw UsageError(message: "ひな形を --in か標準入力で渡す") }
+            text = String(decoding: env.readStdin(), as: UTF8.self)
+        }
+        let template: Template
+        do {
+            template = try Template(parsing: text)
+        } catch let error as TemplateError {
+            throw UsageError(message: (parsed.value("in").map { $0 + ": " } ?? "") + (error.errorDescription ?? ""))
+        }
+        if let out = parsed.value("out"), !parsed.has("force"), FileManager.default.fileExists(atPath: out) {
+            throw UsageError(message: "\(out) はもうある（上書きするなら --force）")
+        }
+        let references = template.references
+        var values: [String: String] = [:]
+        if !references.isEmpty {
+            let results = try resolve(references, command: "pm inject")
+            var missing: [String] = []
+            for (reference, result) in zip(references, results) {
+                switch result {
+                case .success(let value): values[reference.description] = value
+                case .failure: missing.append(reference.description)
+                }
+            }
+            if !missing.isEmpty {
+                throw UsageError(message: "解決できない参照: \(missing.joined(separator: ", "))")
+            }
+        }
+        let rendered = template.render(values)
+        if let out = parsed.value("out") {
+            try env.writeNewFile(out, Data(rendered.utf8), parsed.has("force"))
+            env.writeErr("\(references.count)個の参照を置き換えて \(out) に書いた\n")
+        } else {
+            env.writeOut(rendered)
+        }
     }
 
     func cmdPasswd(_ args: [String]) throws {
