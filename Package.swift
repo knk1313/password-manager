@@ -21,6 +21,15 @@ var targets: [Target] = [
     .testTarget(name: "PMCLITests", dependencies: ["PMCLI", "PasswordManagerCore"]),
 ]
 
+#if os(macOS)
+products.append(.executable(name: "PasswordManager", targets: ["PasswordManager"]))
+targets += [
+    .target(name: "PasswordManagerUI", dependencies: ["PasswordManagerCore"]),
+    .executableTarget(name: "PasswordManager", dependencies: ["PasswordManagerUI"]),
+    .testTarget(name: "PasswordManagerUITests", dependencies: ["PasswordManagerUI", "PasswordManagerCore"]),
+]
+#endif
+
 let package = Package(
     name: "password-manager",
     platforms: [.macOS(.v14)],

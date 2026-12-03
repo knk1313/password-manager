@@ -1,0 +1,252 @@
+import AppKit
+import PasswordManagerCore
+@testable import PasswordManagerUI
+import XCTest
+
+final class FakeBiometrics: BiometricAuthenticator {
+    var isAvailable = true
+    var succeeds = true
+    var prompts = 0
+
+    func authenticate(reason: String) async throws {
+        prompts += 1
+        if !succeeds { throw CancellationError() }
+    }
+}
+
+@MainActor
+final class AppModelTests: XCTestCase {
+    let password = "dummy-orange-kettle-42"
+    var directory: URL!
+    var secretKeys: InMemorySecretKeyStore!
+    var defaults: UserDefaults!
+    var biometrics: FakeBiometrics!
+    var pasteboard: NSPasteboard!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-ui-\(UUID().uuidString)")
+        secretKeys = InMemorySecretKeyStore()
+        let suite = "pm-ui-tests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
+        biometrics = FakeBiometrics()
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("pm-ui-tests-\(UUID().uuidString)"))
+    }
+
+    override func tearDown() async throws {
+        pasteboard.releaseGlobally()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func makeModel() -> AppModel {
+        AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault")),
+            secretKeys: secretKeys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard)
+        )
+    }
+
+    func makeUnlockedModel() async -> AppModel {
+        let model = makeModel()
+        await model.createVault(password: password, confirmation: password)
+        model.emergencyKit = nil
+        return model
+    }
+
+    func testStartsInSetupWithoutVault() {
+        XCTAssertEqual(makeModel().phase, .setup)
+    }
+
+    func testCreateVaultUnlocksAndShowsEmergencyKit() async throws {
+        let model = makeModel()
+        await model.createVault(password: password, confirmation: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertNotNil(model.emergencyKit)
+        XCTAssertNil(model.errorMessage)
+        let file = try VaultStore(url: directory.appendingPathComponent("vault.pmvault")).read()
+        XCTAssertEqual(try secretKeys.load(vaultID: file.vaultID), model.emergencyKit)
+    }
+
+    func testCreateVaultRejectsMismatchAndWeakPasswords() async {
+        let model = makeModel()
+        await model.createVault(password: password, confirmation: "dummy-other-kettle-42")
+        XCTAssertEqual(model.phase, .setup)
+        XCTAssertNotNil(model.errorMessage)
+        await model.createVault(password: "short", confirmation: "short")
+        XCTAssertEqual(model.phase, .setup)
+    }
+
+    func testLockClearsContentsAndUnlockRestoresThem() async {
+        let model = await makeUnlockedModel()
+        model.save(Item(category: .login, title: "Dummy Mail", username: "dummy@example.com", password: "dummy-pass-1"))
+        model.lock()
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertTrue(model.contents.items.isEmpty)
+        XCTAssertNil(model.selectedItemID)
+
+        await model.unlock(password: "dummy-wrong-kettle-42")
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertNotNil(model.errorMessage)
+
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertEqual(model.contents.items.map(\.title), ["Dummy Mail"])
+    }
+
+    func testNewMacNeedsTypedSecretKeyAndRemembersIt() async throws {
+        let model = await makeUnlockedModel()
+        let key = try XCTUnwrap(model.secretKey)
+        model.lock()
+        secretKeys = InMemorySecretKeyStore()
+        let fresh = makeModel()
+        XCTAssertEqual(fresh.phase, .locked)
+        XCTAssertTrue(fresh.needsSecretKey)
+
+        await fresh.unlock(password: password)
+        XCTAssertEqual(fresh.phase, .locked)
+        await fresh.unlock(password: password, secretKeyText: "P1-NOT-A-KEY")
+        XCTAssertEqual(fresh.phase, .locked)
+
+        await fresh.unlock(password: password, secretKeyText: key.formatted.lowercased())
+        XCTAssertEqual(fresh.phase, .unlocked)
+        fresh.lock()
+        XCTAssertFalse(fresh.needsSecretKey)
+    }
+
+    func testQuickUnlockUsesBiometricsUntilQuit() async {
+        let model = await makeUnlockedModel()
+        model.lock()
+        XCTAssertTrue(model.quickUnlockAvailable)
+
+        biometrics.succeeds = false
+        await model.unlockWithBiometrics()
+        XCTAssertEqual(model.phase, .locked)
+
+        biometrics.succeeds = true
+        await model.unlockWithBiometrics()
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertEqual(biometrics.prompts, 2)
+
+        model.prepareForQuit()
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertFalse(model.quickUnlockAvailable)
+    }
+
+    func testQuickUnlockIsOffWhenTouchIDDisabledOrUnavailable() async {
+        defaults.set(false, forKey: SettingsKey.touchID)
+        let model = await makeUnlockedModel()
+        model.lock()
+        XCTAssertFalse(model.quickUnlockAvailable)
+
+        defaults.set(true, forKey: SettingsKey.touchID)
+        biometrics.isAvailable = false
+        let other = await makeUnlockedModelInFreshDirectory()
+        other.lock()
+        XCTAssertFalse(other.quickUnlockAvailable)
+    }
+
+    func makeUnlockedModelInFreshDirectory() async -> AppModel {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-ui-\(UUID().uuidString)")
+        return await makeUnlockedModel()
+    }
+
+    func testSidebarFiltersAndSearch() async {
+        let model = await makeUnlockedModel()
+        model.save(Item(category: .login, title: "Dummy Bank", password: "dummy-pass-1", tags: ["money"], favorite: true))
+        model.save(Item(category: .apiCredential, title: "Dummy Token", password: "dummy-token-1"))
+        model.save(Item(category: .secureNote, title: "Dummy Note"))
+        model.save(Item(category: .login, title: "Dummy Shop", password: "dummy-pass-1", urls: ["http://shop.example.com"]))
+        let note = model.contents.items.first { $0.title == "Dummy Note" }!
+        model.setArchived(note.id, true)
+
+        func titles(_ selection: SidebarSelection) -> [String] {
+            model.sidebar = selection
+            return model.visibleItems.map(\.title)
+        }
+        XCTAssertEqual(titles(.all), ["Dummy Bank", "Dummy Shop", "Dummy Token"])
+        XCTAssertEqual(titles(.favorites), ["Dummy Bank"])
+        XCTAssertEqual(titles(.category(.apiCredential)), ["Dummy Token"])
+        XCTAssertEqual(titles(.tag("money")), ["Dummy Bank"])
+        XCTAssertEqual(titles(.archive), ["Dummy Note"])
+        XCTAssertEqual(titles(.watchtower), ["Dummy Bank", "Dummy Shop"])
+
+        model.sidebar = .all
+        model.searchText = "shop"
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Dummy Shop"])
+    }
+
+    func testQuickAccessPutsFavoritesFirstAndSkipsArchived() async {
+        let model = await makeUnlockedModel()
+        model.save(Item(category: .login, title: "Alpha Dummy"))
+        model.save(Item(category: .login, title: "Zulu Dummy", favorite: true))
+        model.save(Item(category: .login, title: "Mike Dummy"))
+        let mike = model.contents.items.first { $0.title == "Mike Dummy" }!
+        model.setArchived(mike.id, true)
+        XCTAssertEqual(model.quickAccessItems(query: "dummy").map(\.title), ["Zulu Dummy", "Alpha Dummy"])
+    }
+
+    func testEditKeepsPasswordHistoryAndDeleteRemoves() async throws {
+        let model = await makeUnlockedModel()
+        let item = Item(category: .login, title: "Dummy Site", password: "dummy-old-pass")
+        model.save(item)
+        XCTAssertEqual(model.selectedItemID, item.id)
+        var edited = try XCTUnwrap(model.contents.item(id: item.id))
+        edited.password = "dummy-new-pass"
+        model.save(edited)
+        XCTAssertEqual(model.contents.item(id: item.id)?.passwordHistory.map(\.value), ["dummy-old-pass"])
+
+        model.toggleFavorite(item.id)
+        XCTAssertEqual(model.contents.item(id: item.id)?.favorite, true)
+
+        model.setArchived(item.id, true)
+        model.deletePermanently(item.id)
+        XCTAssertNil(model.contents.item(id: item.id))
+        XCTAssertNil(model.selectedItemID)
+    }
+
+    func testChangesFromAnotherProcessAreReloaded() async throws {
+        let model = await makeUnlockedModel()
+        let key = try XCTUnwrap(model.secretKey)
+        let other = try VaultSession.unlock(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault")),
+            password: password, secretKey: key, minimumIterations: 1000
+        )
+        try other.modify { $0.add(Item(category: .apiCredential, title: "Dummy From CLI")) }
+        model.reloadFromDisk()
+        XCTAssertEqual(model.contents.items.map(\.title), ["Dummy From CLI"])
+    }
+
+    func testChangePasswordRequiresMatchAndWorks() async {
+        let model = await makeUnlockedModel()
+        let newPassword = "dummy-new-violet-lamp-7"
+        let mismatched = await model.changePassword(to: newPassword, confirmation: "dummy-other")
+        XCTAssertFalse(mismatched)
+        let changed = await model.changePassword(to: newPassword, confirmation: newPassword)
+        XCTAssertTrue(changed)
+        model.prepareForQuit()
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .locked)
+        await model.unlock(password: newPassword)
+        XCTAssertEqual(model.phase, .unlocked)
+    }
+
+    func testCopyMarksClipboardConcealedAndClearsOnlyOwnContent() async {
+        let model = await makeUnlockedModel()
+        defaults.set(0, forKey: SettingsKey.clipboardSeconds)
+        model.copy("dummy-secret-value")
+        XCTAssertEqual(pasteboard.string(forType: .string), "dummy-secret-value")
+        XCTAssertNotNil(pasteboard.data(forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")))
+        model.prepareForQuit()
+        XCTAssertNil(pasteboard.string(forType: .string))
+
+        model.copy("dummy-secret-value")
+        pasteboard.clearContents()
+        pasteboard.setString("dummy-user-text", forType: .string)
+        model.clipboard.clearNowIfOwned()
+        XCTAssertEqual(pasteboard.string(forType: .string), "dummy-user-text")
+    }
+}

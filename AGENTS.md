@@ -20,6 +20,7 @@ Swift Package Manager のパッケージで、リポジトリのルートで実�
 | ビルド（型の検査を含む） | `swift build` |
 | テスト | `swift test` |
 | CLI を動かす | `swift run pm help` |
+| Mac アプリを作る（macOS だけ） | `scripts/build-app.sh` |
 
 - テストでは本物のパスワード・トークン・保管庫を使わない。値は `dummy-` で始まるダミーにする
 - テストでは鍵導出の反復回数を下げる（`iterations: 1000`、`minimumIterations: 1`）

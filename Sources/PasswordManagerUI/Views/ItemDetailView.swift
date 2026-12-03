@@ -1,0 +1,354 @@
+import PasswordManagerCore
+import SwiftUI
+
+struct ItemDetailView: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var editing = false
+    @State var confirmingDelete = false
+
+    var body: some View {
+        let issues = model.watchtower.issues(for: item.id)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                if !issues.isEmpty {
+                    Label(issues.joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
+                        .foregroundStyle(.orange)
+                }
+                fields
+                if !item.notes.isEmpty {
+                    GroupBox("メモ") {
+                        Text(item.notes)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(4)
+                    }
+                }
+                if !item.tags.isEmpty {
+                    HStack {
+                        ForEach(item.tags, id: \.self) { tag in
+                            Text(tag)
+                                .font(.caption)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.quaternary, in: Capsule())
+                        }
+                    }
+                }
+                if !item.passwordHistory.isEmpty {
+                    DisclosureGroup("以前のパスワード（\(item.passwordHistory.count)）") {
+                        ForEach(Array(item.passwordHistory.enumerated()), id: \.offset) { _, entry in
+                            FieldRow(
+                                label: entry.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで",
+                                value: entry.value,
+                                concealed: true
+                            )
+                        }
+                    }
+                }
+                metadata
+            }
+            .padding(20)
+            .frame(maxWidth: 640, alignment: .leading)
+        }
+        .toolbar {
+            ToolbarItemGroup {
+                if !item.password.isEmpty {
+                    Button {
+                        model.copy(item.password)
+                    } label: {
+                        Label("パスワードをコピー", systemImage: "key")
+                    }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .help("パスワードをコピー（⇧⌘C）")
+                }
+                if let totp = TOTPConfiguration(parsing: item.totp) {
+                    Button {
+                        model.copy(totp.code(at: Date()))
+                    } label: {
+                        Label("ワンタイムパスワードをコピー", systemImage: "clock")
+                    }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .help("ワンタイムパスワードをコピー（⌥⌘C）")
+                }
+                if item.isArchived {
+                    Button {
+                        model.setArchived(item.id, false)
+                    } label: {
+                        Label("戻す", systemImage: "arrow.uturn.backward")
+                    }
+                    Button(role: .destructive) {
+                        confirmingDelete = true
+                    } label: {
+                        Label("完全に削除", systemImage: "trash")
+                    }
+                } else {
+                    Button {
+                        editing = true
+                    } label: {
+                        Label("編集", systemImage: "pencil")
+                    }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .help("編集（⌘E）")
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            ItemEditView(item: item, isNew: false)
+                .environmentObject(model)
+        }
+        .confirmationDialog("「\(item.title)」を完全に削除しますか？", isPresented: $confirmingDelete) {
+            Button("完全に削除", role: .destructive) { model.deletePermanently(item.id) }
+        } message: {
+            Text("元に戻せません。")
+        }
+    }
+
+    var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.category.symbolName)
+                .font(.title)
+                .frame(width: 48, height: 48)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading) {
+                Text(item.title)
+                    .font(.title.bold())
+                    .textSelection(.enabled)
+                Text(item.category.displayName)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !item.isArchived {
+                Button {
+                    model.toggleFavorite(item.id)
+                } label: {
+                    Image(systemName: item.favorite ? "star.fill" : "star")
+                        .foregroundStyle(item.favorite ? Color.yellow : Color.secondary)
+                        .font(.title2)
+                }
+                .buttonStyle(.borderless)
+                .help(item.favorite ? "お気に入りから外す" : "お気に入りにする")
+            }
+        }
+    }
+
+    @ViewBuilder
+    var fields: some View {
+        let hasFields = !item.username.isEmpty || !item.password.isEmpty || !item.urls.isEmpty
+            || !item.totp.isEmpty || !item.customFields.isEmpty
+        if hasFields {
+            GroupBox {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !item.username.isEmpty {
+                        FieldRow(label: "ユーザー名", value: item.username)
+                        Divider()
+                    }
+                    if !item.password.isEmpty {
+                        FieldRow(label: item.category == .apiCredential ? "認証情報" : "パスワード", value: item.password, concealed: true)
+                        StrengthMeter(password: item.password)
+                            .padding(.bottom, 6)
+                        Divider()
+                    }
+                    if let totp = TOTPConfiguration(parsing: item.totp) {
+                        TOTPRow(configuration: totp)
+                        Divider()
+                    }
+                    ForEach(Array(item.urls.enumerated()), id: \.offset) { _, url in
+                        FieldRow(label: "ウェブサイト", value: url, openURL: URL(string: url))
+                        Divider()
+                    }
+                    ForEach(item.customFields) { field in
+                        FieldRow(label: field.label, value: field.value, concealed: field.concealed, monospaced: true)
+                        Divider()
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    var metadata: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("作成: \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
+            Text("更新: \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+            if let changed = item.passwordChangedAt {
+                Text("パスワードの変更: \(changed.formatted(date: .abbreviated, time: .shortened))")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+}
+
+struct ItemEditView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State var draft: Item
+    @State var tagsText: String
+    @State var showGenerator = false
+    let isNew: Bool
+
+    init(item: Item, isNew: Bool) {
+        var item = item
+        if item.category == .login && item.urls.isEmpty {
+            item.urls = [""]
+        }
+        if isNew && item.password.isEmpty && item.category != .secureNote && item.category != .apiCredential {
+            item.password = PasswordGenerator.generate(GeneratorOptions())
+        }
+        _draft = State(initialValue: item)
+        _tagsText = State(initialValue: item.tags.joined(separator: ", "))
+        self.isNew = isNew
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    TextField("タイトル", text: $draft.title)
+                    if draft.category == .login || draft.category == .apiCredential {
+                        TextField("ユーザー名", text: $draft.username)
+                    }
+                    if draft.category != .secureNote {
+                        HStack {
+                            RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
+                            Button {
+                                showGenerator = true
+                            } label: {
+                                Image(systemName: "wand.and.stars")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("パスワードを作る")
+                            .popover(isPresented: $showGenerator, arrowEdge: .trailing) {
+                                GeneratorView(useLabel: "使う") { value in
+                                    draft.password = value
+                                    showGenerator = false
+                                }
+                                .environmentObject(model)
+                            }
+                        }
+                        if !draft.password.isEmpty {
+                            StrengthMeter(password: draft.password)
+                        }
+                    }
+                } header: {
+                    Label(draft.category.displayName, systemImage: draft.category.symbolName)
+                }
+                if draft.category == .login {
+                    Section("ウェブサイト") {
+                        ForEach(draft.urls.indices, id: \.self) { index in
+                            HStack {
+                                TextField("https://", text: urlBinding(index))
+                                Button {
+                                    if draft.urls.indices.contains(index) { draft.urls.remove(at: index) }
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("この URL を外す")
+                            }
+                        }
+                        Button("URL を足す") { draft.urls.append("") }
+                    }
+                    Section("ワンタイムパスワード") {
+                        TextField("otpauth:// の URI か、設定用の鍵", text: $draft.totp)
+                            .font(.body.monospaced())
+                        if !draft.totp.isEmpty && TOTPConfiguration(parsing: draft.totp) == nil {
+                            Text("読み取れない形です").font(.caption).foregroundStyle(.red)
+                        }
+                    }
+                }
+                Section("フィールド") {
+                    ForEach(draft.customFields) { field in
+                        HStack {
+                            TextField("名前", text: fieldBinding(field.id, \.label))
+                                .frame(maxWidth: 160)
+                            if field.concealed {
+                                RevealableField(title: "値", text: fieldBinding(field.id, \.value))
+                            } else {
+                                TextField("値", text: fieldBinding(field.id, \.value))
+                            }
+                            Toggle("隠す", isOn: concealedBinding(field.id))
+                                .toggleStyle(.checkbox)
+                            Button {
+                                draft.customFields.removeAll { $0.id == field.id }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("このフィールドを外す")
+                        }
+                    }
+                    Button("フィールドを足す") {
+                        draft.customFields.append(CustomField(label: "", value: ""))
+                    }
+                }
+                Section("タグ") {
+                    TextField("カンマで区切る", text: $tagsText)
+                }
+                Section("メモ") {
+                    TextEditor(text: $draft.notes)
+                        .font(.body)
+                        .frame(minHeight: 90)
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                if !isNew {
+                    Text("保存すると、変わったパスワードは履歴に残ります")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("キャンセル", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("保存", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding()
+        }
+        .frame(minWidth: 520, idealWidth: 560, minHeight: 560, idealHeight: 640)
+    }
+
+    func urlBinding(_ index: Int) -> Binding<String> {
+        Binding(
+            get: { draft.urls.indices.contains(index) ? draft.urls[index] : "" },
+            set: { if draft.urls.indices.contains(index) { draft.urls[index] = $0 } }
+        )
+    }
+
+    func fieldBinding(_ id: UUID, _ keyPath: WritableKeyPath<CustomField, String>) -> Binding<String> {
+        Binding(
+            get: { draft.customFields.first { $0.id == id }?[keyPath: keyPath] ?? "" },
+            set: { value in
+                if let index = draft.customFields.firstIndex(where: { $0.id == id }) {
+                    draft.customFields[index][keyPath: keyPath] = value
+                }
+            }
+        )
+    }
+
+    func concealedBinding(_ id: UUID) -> Binding<Bool> {
+        Binding(
+            get: { draft.customFields.first { $0.id == id }?.concealed ?? true },
+            set: { value in
+                if let index = draft.customFields.firstIndex(where: { $0.id == id }) {
+                    draft.customFields[index].concealed = value
+                }
+            }
+        )
+    }
+
+    func save() {
+        var item = draft
+        item.title = item.title.trimmingCharacters(in: .whitespaces)
+        item.urls = item.urls.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        item.customFields = item.customFields.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
+        item.tags = tagsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        model.save(item)
+        dismiss()
+    }
+}

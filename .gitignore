@@ -27,3 +27,4 @@ dist/
 # 保管庫（テストでも本物を置かない）
 *.pmvault
 *.pmvault.*
+dist/

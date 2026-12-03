@@ -28,3 +28,6 @@ jobs:
       - run: swift --version
       - run: swift build
       - run: swift test
+      - run: scripts/build-app.sh
+      - run: plutil -lint "dist/Password Manager.app/Contents/Info.plist"
+      - run: dist/pm version
