@@ -60,6 +60,8 @@ final class Harness {
     var out = ""
     var err = ""
     var files: [String: String] = [:]
+    var dataFiles: [String: Data] = [:]
+    var outData = Data()
     var processEnvironment: [String: String] = ["PATH": "/usr/bin"]
     var agent: AgentConnecting? = nil
     var nativePort: NativeMessagePort? = nil
@@ -82,6 +84,7 @@ final class Harness {
         }
         out = ""
         err = ""
+        outData = Data()
         let environment = CLIEnvironment(
             readStdin: { Data(self.stdin.utf8) },
             writeOut: { self.out += $0 },
@@ -104,6 +107,12 @@ final class Harness {
                 guard let text = self.files[path] else { throw CocoaError(.fileNoSuchFile) }
                 return text
             },
+            readData: { path in
+                if let data = self.dataFiles[path] { return data }
+                guard let text = self.files[path] else { throw CocoaError(.fileNoSuchFile) }
+                return Data(text.utf8)
+            },
+            writeOutData: { self.outData += $0 },
             agent: agent,
             nativePort: nativePort,
             version: "test"
@@ -154,6 +163,56 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(h.err.contains("OpenSSH"))
         XCTAssertEqual(h.run("add", "Typed", "--category", "ssh", answers: [pw]), 2)
         XCTAssertTrue(h.err.contains("標準入力"))
+    }
+
+    func testDocumentsAndAttachments() throws {
+        let h = try initialized()
+        let env = Data("DUMMY_TOKEN=dummy-value\n".utf8)
+        let cert = Data("-----BEGIN DUMMY-----\n".utf8)
+        h.dataFiles = ["/dummy/project/.env": env, "/dummy/cert.pem": cert, "/dummy/big.bin": Data(count: Attachment.maxBytes + 1)]
+
+        XCTAssertEqual(h.run("add", "Dummy env", "--category", "document", "--file", "/dummy/project/.env", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("file", "Dummy env", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.outData, env)
+
+        XCTAssertEqual(h.run("attach", "Dummy env", "/dummy/cert.pem", "--name", "server.pem", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("server.pem"))
+        XCTAssertEqual(h.run("file", "Dummy env", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains(".env, server.pem"))
+        XCTAssertEqual(h.run("attach", "Dummy env", "/dummy/cert.pem", "--name", "server.pem", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains("同じ名前"))
+        XCTAssertEqual(h.run("attach", "Dummy env", "/dummy/big.bin", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains("大きすぎる"))
+        XCTAssertEqual(h.run("attach", "Dummy env", "/dummy/missing", answers: [pw]), 1)
+
+        let out = h.directory.appendingPathComponent("server.pem").path
+        XCTAssertEqual(h.run("file", "Dummy env", "server.pem", "--out", out, answers: [pw]), 0, h.err)
+        XCTAssertEqual(FileManager.default.contents(atPath: out), cert)
+        let permissions = try FileManager.default.attributesOfItem(atPath: out)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertEqual(h.run("file", "Dummy env", "server.pem", "--out", out, answers: [pw]), 2)
+        XCTAssertTrue(h.err.contains("--force"))
+        XCTAssertEqual(h.run("file", "Dummy env", "server.pem", "--out", out, "--force", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("file", "Dummy env", "--force", answers: [pw]), 2)
+
+        XCTAssertEqual(h.run("detach", "Dummy env", ".ENV", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("file", "Dummy env", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.outData, cert)
+    }
+
+    func testFileComesFromTheAppWhenUnlocked() throws {
+        let h = try initialized()
+        let agent = FakeAgent(AgentResponse(status: .ok, file: AgentFile(name: ".env", data: Data("dummy-from-app".utf8))))
+        h.agent = agent
+        XCTAssertEqual(h.run("file", "Dummy env", ".env"), 0, h.err)
+        XCTAssertEqual(h.outData, Data("dummy-from-app".utf8))
+        XCTAssertEqual(agent.requests, [AgentRequest(kind: .file, command: "pm file", itemID: "Dummy env", name: ".env")])
+
+        agent.response = AgentResponse(status: .error, message: "ファイルが見つからない: nope")
+        XCTAssertEqual(h.run("file", "Dummy env", "nope"), 2)
+        XCTAssertTrue(h.err.contains("nope"))
+        agent.response = AgentResponse(status: .denied, message: "許可されなかった")
+        XCTAssertEqual(h.run("file", "Dummy env"), 1)
     }
 
     func testOlderVaultNeedsAcceptOlder() throws {
@@ -355,6 +414,7 @@ final class CLITests: XCTestCase {
         let port = FakePort([
             Data(#"{"kind":"list","url":"https://example.com/login"}"#.utf8),
             Data(#"{"kind":"resolve"}"#.utf8),
+            Data(#"{"kind":"file","itemID":"Dummy env"}"#.utf8),
             Data("not json".utf8),
             Data(repeating: 0x20, count: NativeMessaging.maxIncomingBytes + 1),
         ])
@@ -362,7 +422,7 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("chrome-extension://jeglfkeklchemchhlahikbboeepknefa/"), 0)
         XCTAssertEqual(agent.requests, [AgentRequest(kind: .list, command: "Chrome 拡張", url: "https://example.com/login")])
         let statuses = try port.outgoing.map { try JSONDecoder().decode(AgentResponse.self, from: $0).status }
-        XCTAssertEqual(statuses, [.ok, .error, .error, .error])
+        XCTAssertEqual(statuses, [.ok, .error, .error, .error, .error])
     }
 
     func testNativeHostAnswersLockedWithoutTheApp() throws {

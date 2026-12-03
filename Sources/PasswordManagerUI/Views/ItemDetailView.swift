@@ -1,3 +1,4 @@
+import AppKit
 import PasswordManagerCore
 import SwiftUI
 
@@ -17,6 +18,23 @@ struct ItemDetailView: View {
                         .foregroundStyle(.orange)
                 }
                 fields
+                if !item.attachments.isEmpty {
+                    GroupBox("ファイル") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(item.attachments) { attachment in
+                                HStack {
+                                    Image(systemName: "doc")
+                                    Text(attachment.name).textSelection(.enabled)
+                                    Text(attachment.sizeText).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("保存…") { model.exportAttachment(attachment) }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(4)
+                    }
+                }
                 if !item.notes.isEmpty {
                     GroupBox("メモ") {
                         Text(item.notes)
@@ -209,6 +227,7 @@ struct ItemEditView: View {
     @State var draft: Item
     @State var tagsText: String
     @State var showGenerator = false
+    @State var attachmentError: String?
     let isNew: Bool
 
     init(item: Item, isNew: Bool) {
@@ -218,7 +237,7 @@ struct ItemEditView: View {
         }
         if isNew && item.password.isEmpty && item.category == .sshKey {
             item.password = SSHKey(comment: item.title).openSSHPrivateKey
-        } else if isNew && item.password.isEmpty && item.category != .secureNote && item.category != .apiCredential {
+        } else if isNew && item.password.isEmpty && ![.secureNote, .apiCredential, .document].contains(item.category) {
             item.password = PasswordGenerator.generate(GeneratorOptions())
         }
         _draft = State(initialValue: item)
@@ -236,7 +255,7 @@ struct ItemEditView: View {
                     }
                     if draft.category == .sshKey {
                         sshKeySection
-                    } else if draft.category != .secureNote {
+                    } else if draft.category != .secureNote && draft.category != .document {
                         HStack {
                             RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
                             Button {
@@ -310,6 +329,30 @@ struct ItemEditView: View {
                         draft.customFields.append(CustomField(label: "", value: ""))
                     }
                 }
+                Section("ファイル") {
+                    ForEach(draft.attachments) { attachment in
+                        HStack {
+                            Image(systemName: "doc")
+                            Text(attachment.name)
+                            Text(attachment.sizeText).foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                draft.attachments.removeAll { $0.id == attachment.id }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("このファイルを外す")
+                        }
+                    }
+                    Button("ファイルを添付…", action: chooseFiles)
+                    if let message = attachmentError ?? limitProblem {
+                        Text(message).font(.caption).foregroundStyle(.red)
+                    }
+                    Text("1つ\(Attachment.maxBytes / 1024 / 1024) MB まで、保管庫全体で\(Attachment.maxTotalBytes / 1024 / 1024) MB まで")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section("タグ") {
                     TextField("カンマで区切る", text: $tagsText)
                 }
@@ -332,7 +375,7 @@ struct ItemEditView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("保存", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty || limitProblem != nil)
             }
             .padding()
         }
@@ -393,6 +436,38 @@ struct ItemEditView: View {
                 }
             }
         )
+    }
+
+    var limitProblem: String? {
+        var next = model.contents
+        if next.item(id: draft.id) == nil { next.add(draft) }
+        do {
+            try next.update(draft)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.showsHiddenFiles = true
+        panel.message = "保管庫に入れるファイルを選ぶ"
+        guard panel.runModal() == .OK else { return }
+        attachmentError = nil
+        do {
+            for url in panel.urls {
+                let attachment = try Attachment(name: url.lastPathComponent, data: Data(contentsOf: url))
+                if draft.attachments.contains(where: { $0.name == attachment.name }) {
+                    throw AttachmentError.duplicate(attachment.name)
+                }
+                draft.attachments.append(attachment)
+            }
+        } catch {
+            attachmentError = error.localizedDescription
+        }
     }
 
     func save() {

@@ -6,6 +6,7 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     case apiCredential
     case secureNote
     case sshKey
+    case document
 
     public var id: String { rawValue }
 
@@ -16,6 +17,7 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .apiCredential: return "APIクレデンシャル"
         case .secureNote: return "セキュアノート"
         case .sshKey: return "SSH キー"
+        case .document: return "書類"
         }
     }
 
@@ -26,6 +28,7 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .apiCredential: return "chevron.left.forwardslash.chevron.right"
         case .secureNote: return "note.text"
         case .sshKey: return "terminal"
+        case .document: return "doc"
         }
     }
 }
@@ -71,6 +74,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var passwordChangedAt: Date?
     public var passwordHistory: [PasswordHistoryEntry]
     public var archivedAt: Date?
+    public var attachments: [Attachment]
 
     public static let maxHistory = 20
 
@@ -90,7 +94,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         updatedAt: Date? = nil,
         passwordChangedAt: Date? = nil,
         passwordHistory: [PasswordHistoryEntry] = [],
-        archivedAt: Date? = nil
+        archivedAt: Date? = nil,
+        attachments: [Attachment] = []
     ) {
         self.id = id
         self.category = category
@@ -108,6 +113,28 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.passwordChangedAt = passwordChangedAt ?? (password.isEmpty ? nil : createdAt)
         self.passwordHistory = passwordHistory
         self.archivedAt = archivedAt
+        self.attachments = attachments
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        category = try container.decode(ItemCategory.self, forKey: .category)
+        title = try container.decode(String.self, forKey: .title)
+        username = try container.decode(String.self, forKey: .username)
+        password = try container.decode(String.self, forKey: .password)
+        urls = try container.decode([String].self, forKey: .urls)
+        notes = try container.decode(String.self, forKey: .notes)
+        totp = try container.decode(String.self, forKey: .totp)
+        customFields = try container.decode([CustomField].self, forKey: .customFields)
+        tags = try container.decode([String].self, forKey: .tags)
+        favorite = try container.decode(Bool.self, forKey: .favorite)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        passwordChangedAt = try container.decodeIfPresent(Date.self, forKey: .passwordChangedAt)
+        passwordHistory = try container.decode([PasswordHistoryEntry].self, forKey: .passwordHistory)
+        archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
+        attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -125,7 +152,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         if q.isEmpty { return true }
-        let haystacks = [title, username] + urls + tags + customFields.map(\.label)
+        let haystacks = [title, username] + urls + tags + customFields.map(\.label) + attachments.map(\.name)
         return haystacks.contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
@@ -169,6 +196,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         customFields = edited.customFields
         tags = Array(Set(edited.tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })).sorted()
         favorite = edited.favorite
+        attachments = edited.attachments
         updatedAt = date
     }
 }
@@ -207,7 +235,52 @@ public struct VaultContents: Codable, Equatable, Sendable {
         guard let index = items.firstIndex(where: { $0.id == edited.id }) else {
             throw VaultError.itemNotFound(edited.id.uuidString)
         }
-        items[index].applyEdit(from: edited, at: date)
+        var updated = items[index]
+        updated.applyEdit(from: edited, at: date)
+        var next = self
+        next.items[index] = updated
+        try next.checkAttachmentLimits()
+        items[index] = updated
+    }
+
+    public var attachmentBytes: Int {
+        items.reduce(0) { total, item in total + item.attachments.reduce(0) { $0 + $1.data.count } }
+    }
+
+    public func checkAttachmentLimits() throws {
+        for item in items {
+            for attachment in item.attachments where attachment.data.count > Attachment.maxBytes {
+                throw AttachmentError.tooLarge(attachment.name)
+            }
+        }
+        if attachmentBytes > Attachment.maxTotalBytes { throw AttachmentError.vaultFull }
+    }
+
+    public mutating func attach(name: String, data: Data, to id: UUID, at date: Date = Date()) throws -> Attachment {
+        guard let index = items.firstIndex(where: { $0.id == id }) else {
+            throw VaultError.itemNotFound(id.uuidString)
+        }
+        let attachment = try Attachment(name: name, data: data, addedAt: date)
+        guard !items[index].attachments.contains(where: { $0.name == attachment.name }) else {
+            throw AttachmentError.duplicate(attachment.name)
+        }
+        var next = self
+        next.items[index].attachments.append(attachment)
+        next.items[index].updatedAt = date
+        try next.checkAttachmentLimits()
+        self = next
+        return attachment
+    }
+
+    public mutating func detach(named name: String, from id: UUID, at date: Date = Date()) throws {
+        guard let index = items.firstIndex(where: { $0.id == id }) else {
+            throw VaultError.itemNotFound(id.uuidString)
+        }
+        guard let position = items[index].attachments.firstIndex(where: { $0.name == name }) else {
+            throw AttachmentError.notFound(name)
+        }
+        items[index].attachments.remove(at: position)
+        items[index].updatedAt = date
     }
 
     public mutating func setArchived(_ id: UUID, _ archived: Bool, at date: Date = Date()) throws {

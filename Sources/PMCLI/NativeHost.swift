@@ -45,7 +45,7 @@ extension CLI {
         let response: AgentResponse
         if message.count > NativeMessaging.maxIncomingBytes {
             response = AgentResponse(status: .error, message: "依頼が大きすぎる")
-        } else if let decoded = try? JSONDecoder().decode(BrowserMessage.self, from: message), decoded.kind != .resolve {
+        } else if let decoded = try? JSONDecoder().decode(BrowserMessage.self, from: message), [AgentRequest.Kind.list, .fill].contains(decoded.kind) {
             let request = AgentRequest(kind: decoded.kind, command: CLI.browserCommand, url: decoded.url, itemID: decoded.itemID)
             if let agent = env.agent, let answer = try? agent.send(request) {
                 response = answer
