@@ -193,6 +193,7 @@ struct WatchtowerSummary: View {
                 summary("使い回し", Set(report.reused.flatMap { $0 }).count)
                 summary("弱い", report.weak.count)
                 summary("http", report.unsecuredWebsites.count)
+                summary("期限", report.expired.count + report.expiringSoon.count)
             }
             HStack {
                 switch model.breachCheck {

@@ -212,6 +212,10 @@ struct ItemDetailView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("作成: \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
             Text("更新: \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+            if let expiry = item.expiresAt {
+                Text("期限: \(Expiry.describe(expiry, at: Date()))")
+                    .foregroundStyle(Expiry.status(of: expiry, at: Date()) == .valid ? Color.secondary : Color.orange)
+            }
             if let changed = item.passwordChangedAt {
                 Text("パスワードの変更: \(changed.formatted(date: .abbreviated, time: .shortened))")
             }
@@ -329,6 +333,15 @@ struct ItemEditView: View {
                         draft.customFields.append(CustomField(label: "", value: ""))
                     }
                 }
+                Section("期限") {
+                    Toggle("期限を付ける", isOn: expiryEnabled)
+                    if let expiry = draft.expiresAt {
+                        DatePicker("この日から使えない", selection: expiryDate, displayedComponents: .date)
+                        Text("Watchtower が\(Expiry.warningDays)日前から知らせます（\(Expiry.describe(expiry, at: Date()))）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Section("ファイル") {
                     ForEach(draft.attachments) { attachment in
                         HStack {
@@ -435,6 +448,22 @@ struct ItemEditView: View {
                     draft.customFields[index].concealed = value
                 }
             }
+        )
+    }
+
+    var expiryEnabled: Binding<Bool> {
+        Binding(
+            get: { draft.expiresAt != nil },
+            set: { enabled in
+                draft.expiresAt = enabled ? Expiry.day(Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()) : nil
+            }
+        )
+    }
+
+    var expiryDate: Binding<Date> {
+        Binding(
+            get: { draft.expiresAt ?? Date() },
+            set: { draft.expiresAt = Expiry.day($0) }
         )
     }
 

@@ -122,9 +122,11 @@ public struct CLI {
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
                                              C は login・password・api・note・ssh・document（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
-                                             --file F... でファイルも入れる
+                                             --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
+      pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
+      pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
       pm detach 項目 名前                      項目からファイルを外す
       pm file 項目 [名前] [--out パス] [--force] 項目のファイルを出す（--out は 0600 で書く）
@@ -171,6 +173,8 @@ public struct CLI {
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
             case "attach": try cmdAttach(rest)
+            case "expire": try cmdExpire(rest)
+            case "expiring": try cmdExpiring(rest)
             case "detach": try cmdDetach(rest)
             case "file": try cmdFile(rest)
             case "gen": try cmdGen(rest)
@@ -347,8 +351,9 @@ public struct CLI {
 
     func cmdAdd(_ args: [String]) throws {
         let parsed = try parseArguments(
-            args, values: ["category", "username", "url", "tag", "length", "file"], flags: ["generate"]
+            args, values: ["category", "username", "url", "tag", "length", "file", "expires"], flags: ["generate"]
         )
+        let expiresAt = try parsed.value("expires").map(CLI.expiryDate)
         guard parsed.positionals.count == 1 else { throw UsageError(message: "add にはタイトルを1つ渡す") }
         let category = try CLI.category(parsed.value("category"))
         if parsed.value("length") != nil && !parsed.has("generate") {
@@ -396,6 +401,7 @@ public struct CLI {
                 urls: parsed.all("url"),
                 tags: parsed.all("tag"),
                 createdAt: env.now(),
+                expiresAt: expiresAt,
                 attachments: attachments
             ))
             try contents.checkAttachmentLimits()
@@ -443,6 +449,55 @@ public struct CLI {
             } else {
                 item.customFields.append(CustomField(label: field, value: value))
             }
+        }
+    }
+
+    static func expiryDate(_ text: String) throws -> Date {
+        guard let date = Expiry.parse(text) else { throw UsageError(message: "日付は YYYY-MM-DD で書く: \(text)") }
+        return date
+    }
+
+    func cmdExpire(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.count == 2 else { throw UsageError(message: "expire には項目と日付（外すなら none）を渡す") }
+        let text = parsed.positionals[1]
+        let expiry: Date? = try (text.lowercased() == "none" ? nil : CLI.expiryDate(text))
+        let (session, _) = try unlock()
+        var title = parsed.positionals[0]
+        try session.modify { contents in
+            var item = try contents.find(parsed.positionals[0])
+            title = item.title
+            item.expiresAt = expiry
+            try contents.update(item, at: env.now())
+        }
+        if let expiry {
+            env.writeErr("\(title) の期限を \(Expiry.describe(expiry, at: env.now())) にした\n")
+        } else {
+            env.writeErr("\(title) の期限を外した\n")
+        }
+    }
+
+    func cmdExpiring(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["days"])
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "expiring は項目を受け取らない") }
+        let days = try parsed.value("days").map { text -> Int in
+            guard let value = Int(text), (0...3650).contains(value) else { throw UsageError(message: "--days は0〜3650の数") }
+            return value
+        } ?? Expiry.warningDays
+        let (session, _) = try unlock()
+        let now = env.now()
+        let due = session.contents.activeItems.compactMap { item -> (Item, Date)? in
+            guard let expiry = item.expiresAt, Expiry.daysLeft(until: expiry, from: now) <= days else { return nil }
+            return (item, expiry)
+        }.sorted { $0.1 < $1.1 }
+        if due.isEmpty {
+            env.writeErr("\(days)日以内に期限が来る項目はない\n")
+            return
+        }
+        for (item, expiry) in due {
+            let left = Expiry.daysLeft(until: expiry, from: now)
+            let state = left <= 0 ? "期限切れ" : "あと\(left)日"
+            env.writeOut("\(Expiry.format(expiry))\t\(state)\t\(item.title)\t\(item.id.uuidString.lowercased())\n")
         }
     }
 
