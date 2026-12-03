@@ -396,6 +396,23 @@ public final class AppModel: ObservableObject {
         largeType = LargeTypeRequest(label: label, value: value)
     }
 
+    public func link(_ first: UUID, _ second: UUID) {
+        mutate { try $0.link(first, second, at: now()) }
+    }
+
+    public func unlink(_ first: UUID, _ second: UUID) {
+        mutate { try $0.unlink(first, second, at: now()) }
+    }
+
+    public func open(_ id: UUID) {
+        guard let item = contents.item(id: id) else { return }
+        if !visibleItems.contains(where: { $0.id == id }) {
+            searchText = ""
+            sidebar = item.isDeleted ? .trash : item.isArchived ? .archive : .all
+        }
+        selectedItemID = id
+    }
+
     public func toggleFavorite(_ id: UUID) {
         mutate { contents in
             guard var item = contents.item(id: id) else { return }

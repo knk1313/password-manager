@@ -72,6 +72,9 @@ struct ItemDetailView: View {
                 if !item.valueHistory.isEmpty {
                     ValueHistorySection(item: item)
                 }
+                if item.isActive || !model.contents.relatedItems(of: item.id).isEmpty {
+                    RelatedItemsSection(item: item)
+                }
                 metadata
             }
             .padding(20)
@@ -737,5 +740,94 @@ enum NotesText {
             }
         }
         return text
+    }
+}
+
+struct RelatedItemsSection: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var picking = false
+
+    var body: some View {
+        let related = model.contents.relatedItems(of: item.id)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("関連する項目")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if item.isActive {
+                    Button("つなぐ…") { picking = true }
+                        .buttonStyle(.borderless)
+                        .help("サーバーと SSH キーのように、一緒に使う項目をつなぐ")
+                }
+            }
+            ForEach(related) { other in
+                HStack {
+                    Button {
+                        model.open(other.id)
+                    } label: {
+                        Label(other.title.isEmpty ? "（無題）" : other.title, systemImage: other.category.symbolName)
+                    }
+                    .buttonStyle(.link)
+                    Text(other.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        model.unlink(item.id, other.id)
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("つながりを外す")
+                }
+            }
+        }
+        .sheet(isPresented: $picking) {
+            RelatedItemPicker(item: item)
+                .environmentObject(model)
+        }
+    }
+}
+
+struct RelatedItemPicker: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) var dismiss
+    let item: Item
+    @State var query = ""
+
+    var candidates: [Item] {
+        let linked = Set(item.relatedIDs)
+        return model.contents.activeItems
+            .filter { $0.id != item.id && !linked.contains($0.id) && $0.matches(query) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(item.title) につなぐ項目")
+                .font(.headline)
+            TextField("検索", text: $query)
+                .textFieldStyle(.roundedBorder)
+            List(candidates) { other in
+                Button {
+                    model.link(item.id, other.id)
+                    dismiss()
+                } label: {
+                    ItemRow(item: other)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(minHeight: 260)
+            HStack {
+                Spacer()
+                Button("閉じる") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }

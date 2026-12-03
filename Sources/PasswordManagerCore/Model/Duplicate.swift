@@ -48,6 +48,7 @@ extension VaultContents {
         copy.archivedAt = nil
         copy.deletedAt = nil
         copy.passkey = nil
+        copy.relatedIDs = []
         copy.customFields = original.customFields.map { field in
             var field = field
             field.id = UUID()
