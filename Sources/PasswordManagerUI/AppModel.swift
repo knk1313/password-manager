@@ -309,6 +309,24 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    @Published public var importMessage: String?
+
+    public func importCSV(from url: URL) {
+        guard phase == .unlocked else { return }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let result = try CSVImporter.importItems(fromCSV: text)
+            var counts = (added: 0, duplicates: 0)
+            mutate { contents in
+                counts = CSVImporter.merge(result.items, into: &contents)
+            }
+            guard errorMessage == nil else { return }
+            importMessage = "\(counts.added)件を取り込みました（同じ項目 \(counts.duplicates)件と空の行 \(result.skippedEmpty)件は飛ばしました）。\(url.lastPathComponent) にはパスワードが平文で入っているので、ゴミ箱に入れて空にしてください。"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     public func showEmergencyKit() {
         emergencyKit = secretKey
     }
@@ -372,7 +390,7 @@ public final class AppModel: ObservableObject {
 
     public func startMonitoring() {
         let workspace = NSWorkspace.shared.notificationCenter
-        let lockOnSleep: (Notification) -> Void = { [weak self] _ in
+        let lockOnSleep: @Sendable (Notification) -> Void = { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.defaults.bool(forKey: SettingsKey.lockOnSleep) else { return }
                 self.lock()

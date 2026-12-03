@@ -1,6 +1,7 @@
 import AppKit
 import PasswordManagerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
@@ -49,6 +50,14 @@ struct RootView: View {
                     .interactiveDismissDisabled()
             }
         }
+        .alert("読み込みました", isPresented: Binding(
+            get: { model.importMessage != nil },
+            set: { if !$0 { model.importMessage = nil } }
+        )) {
+            Button("OK") { model.importMessage = nil }
+        } message: {
+            Text(model.importMessage ?? "")
+        }
     }
 }
 
@@ -66,6 +75,20 @@ struct VaultCommands: Commands {
                 .disabled(model.phase != .unlocked)
             Button("緊急キットを表示…") { model.showEmergencyKit() }
                 .disabled(model.phase != .unlocked)
+        }
+        CommandGroup(after: .importExport) {
+            Button("パスワードを CSV から読み込む…") { chooseCSV() }
+                .disabled(model.phase != .unlocked)
+        }
+    }
+
+    func chooseCSV() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.allowsMultipleSelection = false
+        panel.message = "1Password・Apple パスワード・Chrome・Bitwarden・Firefox から書き出した CSV を選ぶ"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.importCSV(from: url)
         }
     }
 }

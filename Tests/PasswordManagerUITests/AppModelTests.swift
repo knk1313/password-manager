@@ -250,3 +250,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "dummy-user-text")
     }
 }
+
+@MainActor
+final class AppModelImportTests: XCTestCase {
+    func testImportCSVAddsItemsOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-ui-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "pm-ui-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault")),
+            secretKeys: InMemorySecretKeyStore(),
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: FakeBiometrics(),
+            clipboard: ClipboardManager(pasteboard: NSPasteboard(name: NSPasteboard.Name(suite)))
+        )
+        await model.createVault(password: "dummy-orange-kettle-42", confirmation: "dummy-orange-kettle-42")
+        let csv = directory.appendingPathComponent("export.csv")
+        try Data("name,url,username,password\nDummy,https://a.example.com,dummy,dummy-pass-8\n".utf8).write(to: csv)
+        model.importCSV(from: csv)
+        XCTAssertEqual(model.contents.items.map(\.title), ["Dummy"])
+        XCTAssertNotNil(model.importMessage)
+        model.importCSV(from: csv)
+        XCTAssertEqual(model.contents.items.count, 1)
+    }
+}

@@ -190,6 +190,25 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(Set(h.runner.masked ?? []), ["dummy-gh-token", "3000"])
     }
 
+    func testImportCSV() throws {
+        let h = try initialized()
+        h.files["/tmp/export.csv"] = "name,url,username,password,note\nDummy Shop,https://shop.example.com,dummy,dummy-pass-7,\nEmpty,,,,\n"
+        XCTAssertEqual(h.run("import-csv", "/tmp/export.csv", "--dry-run"), 0, h.err)
+        XCTAssertEqual(h.out, "login\tDummy Shop\tdummy\n")
+        XCTAssertEqual(h.run("ls", answers: [pw]), 0, h.err)
+        XCTAssertFalse(h.out.contains("Dummy Shop"))
+
+        XCTAssertEqual(h.run("import-csv", "/tmp/export.csv", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("1件を取り込んだ"))
+        XCTAssertEqual(h.run("get", "Dummy Shop", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-pass-7")
+        XCTAssertEqual(h.run("import-csv", "/tmp/export.csv", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("0件を取り込んだ"))
+
+        h.files["/tmp/bad.csv"] = "foo,bar\n1,2\n"
+        XCTAssertEqual(h.run("import-csv", "/tmp/bad.csv"), 2)
+    }
+
     func testRunWithoutReferencesDoesNotUnlock() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("run", "--", "true"), 0, h.err)
