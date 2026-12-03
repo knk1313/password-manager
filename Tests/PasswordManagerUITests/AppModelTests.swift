@@ -564,6 +564,23 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertNil(model.largeType)
     }
 
+    func testConflictCopiesAreMergedWhenTheAppComesBack() async throws {
+        let model = await makeModel()
+        let key = try XCTUnwrap(model.secretKey)
+        let base = try Data(contentsOf: model.store.url)
+        model.save(Item(category: .password, title: "Dummy Here", password: "dummy-here"))
+        let copyURL = directory.appendingPathComponent("vault 2.pmvault")
+        try base.write(to: copyURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copyURL.path)
+        let other = try VaultSession.unlock(store: VaultStore(url: copyURL), password: password, secretKey: key, minimumIterations: 1000)
+        try other.modify { $0.add(Item(category: .password, title: "Dummy There", password: "dummy-there")) }
+
+        model.reloadFromDisk()
+        XCTAssertEqual(Set(model.contents.items.map(\.title)), ["Tokens", "Dummy Here", "Dummy There"])
+        XCTAssertNotNil(model.syncMessage)
+        XCTAssertTrue(model.store.conflictCopies().isEmpty)
+    }
+
     func testOpenRelatedItemSwitchesSidebarWhenHidden() async throws {
         let model = await makeModel()
         let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })

@@ -160,6 +160,7 @@ public struct CLI {
       pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
       pm passwd                              マスターパスワードを変える
       pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
+      pm sync                                同じフォルダにある競合した版（iCloud Drive などが作る）を項目ごとにまとめる
       pm emergency-kit [--out FILE.pdf] [--force]  緊急キットを出す（.pdf なら印刷用の PDF。Mac だけ）
       pm backup                              いまの保管庫のバックアップを作る（保存のたびに1日1回は自動で作る）
       pm backups                             バックアップの一覧
@@ -222,6 +223,7 @@ public struct CLI {
             case "secret-key": try cmdSecretKey(rest)
             case "emergency-kit": try cmdEmergencyKit(rest)
             case "backup": try cmdBackup(rest)
+            case "sync": try cmdSync(rest)
             case "backups": try cmdBackups(rest)
             case "restore": try cmdRestore(rest)
             case "accept-older": try cmdAcceptOlder(rest)
@@ -267,6 +269,9 @@ public struct CLI {
         )
         if (try? env.secretKeys.load(vaultID: file.vaultID)) == nil {
             try? env.secretKeys.save(key, vaultID: file.vaultID)
+        }
+        if !env.store.conflictCopies().isEmpty {
+            env.writeErr("保管庫のフォルダに競合した版がある。pm sync でまとめる\n")
         }
         return (session, key)
     }
@@ -653,7 +658,7 @@ public struct CLI {
         let date = env.now()
         try session.modify { contents in
             if parsed.has("permanent") {
-                try contents.deletePermanently(item.id)
+                try contents.deletePermanently(item.id, at: date)
             } else if parsed.has("archive") {
                 try contents.setArchived(item.id, true, at: date)
             } else {
@@ -714,7 +719,7 @@ public struct CLI {
         case "rm":
             guard args.count == 2 else { throw usage }
             let id = try existing(args[1])
-            try session.modify { try $0.deleteFolder(id) }
+            try session.modify { try $0.deleteFolder(id, at: env.now()) }
             env.writeErr("フォルダ「\(args[1])」を消した\n")
         default:
             throw usage
@@ -741,7 +746,7 @@ public struct CLI {
             guard args.count == 1 else { throw UsageError(message: "pm trash empty は引数を取らない") }
             let (session, _) = try unlock()
             var removed = 0
-            try session.modify { removed = $0.emptyTrash() }
+            try session.modify { removed = $0.emptyTrash(at: env.now()) }
             env.writeErr("最近削除した項目を\(removed)件、完全に消した\n")
         default:
             throw UsageError(message: "pm trash [restore 項目 | empty]")
@@ -1455,6 +1460,18 @@ public struct CLI {
             try env.writeNewFile(out, Data(kit.text.utf8), parsed.has("force"))
         }
         env.writeErr("緊急キットを書いた: \(out)\n印刷したら、ファイルは消すか Mac とは別の安全な場所に移す\n")
+    }
+
+    func cmdSync(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "sync は引数を取らない") }
+        let (session, _) = try unlock()
+        let report = try session.mergeConflictCopies(at: env.now())
+        guard !report.copies.isEmpty else {
+            env.writeErr("まとめる版はなかった\n")
+            return
+        }
+        env.writeErr(report.text + "\nまとめた版は \(env.store.mergedDirectory.path) に移した\n")
     }
 
     func cmdBackup(_ args: [String]) throws {

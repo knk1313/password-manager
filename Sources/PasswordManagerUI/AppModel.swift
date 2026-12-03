@@ -81,6 +81,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var isWorking = false
     @Published public var emergencyKit: SecretKey?
     @Published public var largeType: LargeTypeRequest?
+    @Published public var syncMessage: String?
     @Published public private(set) var needsSecretKey = false
     @Published public private(set) var quickUnlockAvailable = false
     @Published public private(set) var compromisedPasswords: Set<String> = []
@@ -312,6 +313,7 @@ public final class AppModel: ObservableObject {
             mutate { $0.purgeTrash(at: date) }
         }
         errorMessage = nil
+        mergeConflictCopies()
         needsSecretKey = false
         if twoFactorDirectory == nil { loadCachedTwoFactor() }
         if touchIDEnabled && biometrics.isAvailable {
@@ -344,11 +346,23 @@ public final class AppModel: ObservableObject {
         quickUnlockAvailable = false
     }
 
+    public func mergeConflictCopies() {
+        guard let session, !store.conflictCopies().isEmpty else { return }
+        do {
+            let report = try session.mergeConflictCopies(at: now())
+            contents = session.contents
+            if !report.copies.isEmpty { syncMessage = report.text }
+        } catch {
+            errorMessage = "競合した版をまとめられなかった（\(error.localizedDescription)）"
+        }
+    }
+
     public func reloadFromDisk() {
         guard let session else { return }
         do {
             try session.reload()
             contents = session.contents
+            mergeConflictCopies()
         } catch {
             lock()
             errorMessage = error.localizedDescription
@@ -427,7 +441,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func deletePermanently(_ id: UUID) {
-        mutate { try $0.deletePermanently(id) }
+        mutate { try $0.deletePermanently(id, at: now()) }
         if selectedItemID == id { selectedItemID = nil }
     }
 
@@ -473,7 +487,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func deleteFolder(_ id: UUID) {
-        mutate { try $0.deleteFolder(id) }
+        mutate { try $0.deleteFolder(id, at: now()) }
         if sidebar == .folder(id) { sidebar = .all }
     }
 
@@ -483,7 +497,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func emptyTrash() {
-        mutate { $0.emptyTrash() }
+        mutate { $0.emptyTrash(at: now()) }
         if let selectedItemID, contents.item(id: selectedItemID) == nil { self.selectedItemID = nil }
     }
 
