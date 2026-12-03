@@ -34,7 +34,6 @@
 ### Secret Key
 
 - 形は `P1-XXXXXX-XXXXX-XXXXX-XXXXX-XXXXX`。`P1` は版で、残りの26文字が128ビット（Crockford の Base32）
-- 小文字・空白・ハイフンの有無を問わず読む。`O` は `0`、`I` と `L` は `1` として読む
 - Mac ではキーチェーンに、この端末だけ・ロック解除中だけ読める設定で置く。Linux では `~/.local/share/password-manager/` に 0600 で置く
 - 保管庫のファイルとは別に置く。ファイルだけが漏れても、総当たりではまず開けない
 - `pm init` とアプリの初回設定で緊急キットとして表示する。紙に書いて Mac と別の場所に保管する
@@ -43,18 +42,7 @@
 
 既定の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`（Linux は `~/.config/password-manager/vault.pmvault`）。`PM_VAULT` で変えられる。
 
-```json
-{
-  "format": "password-manager-vault",
-  "version": 1,
-  "vaultID": "小文字の UUID",
-  "kdf": { "algorithm": "pbkdf2-hmac-sha256+secret-key", "iterations": 650000, "salt": "Base64" },
-  "wrappedVaultKey": { "nonce": "…", "ciphertext": "…", "tag": "…" },
-  "payload": { "nonce": "…", "ciphertext": "…", "tag": "…" }
-}
-```
-
-- 平文はこのヘッダーだけ。項目の名前・URL・タグも暗号文に入る
+- JSON のヘッダー（`format`・`version`・`vaultID`・`kdf`・包んだ鍵）だけが平文。項目の名前・URL・タグも暗号文に入る
 - 関連データは `用途|format|version|vaultID|algorithm|iterations|salt`。用途は `vault-key` と `payload`
 - 知らない `format`・`version`・`algorithm` のファイルは開かない
 - 反復回数が100,000回未満、100,000,000回超のファイルは開かない
@@ -94,8 +82,7 @@
 - Touch ID で解くための保管庫の鍵は、メモリにだけ置く。アプリの終了、設定で Touch ID を切ったとき、決めた時間（既定12時間）を過ぎたときに捨てる
 - クイックアクセス：`⌥⌘\` で、どのアプリからでも開くパネル。ロック中はその場で解く
 - 入力（`⌘↩`）：パネルを開く前に前にあったアプリへ、キー入力として打ち込む。打つ前と1文字ごとに、前にあるアプリが同じかを確かめ、違えばやめる。送信（Return）は押さない。入力先の URL は確かめないので、どの画面に打つかは本人が見て決める
-- ほかのプロセス（`pm`）が保管庫を変えたら、アプリが前に出たときに読み直す。書き込みはロックを取ってから最新を読み直し、変更を重ねる
-- 構成：`PasswordManagerUI`（SwiftUI と AppKit）を `PasswordManager` 実行ファイルが起動する。`scripts/build-app.sh` で `.app` にまとめて署名する
+- `pm` が保管庫を変えたら、アプリが前に出たときに読み直す
 
 ## pm とアプリのつなぎ方
 
