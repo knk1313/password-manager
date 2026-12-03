@@ -94,13 +94,13 @@ struct SecuritySettings: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle("pm コマンドからこのアプリの保管庫を使う", isOn: $cliIntegration)
+                Toggle("pm コマンドと Chrome 拡張からこのアプリの保管庫を使う", isOn: $cliIntegration)
                     .onChange(of: cliIntegration) { _, _ in model.updateAgentServer() }
                 if cliIntegration {
                     HStack {
                         Text(model.agentGrants.isEmpty
-                             ? "許可しているターミナルはありません"
-                             : "許可しているターミナル: \(model.agentGrants.values.map(\.session.name).sorted().joined(separator: ", "))")
+                             ? "許可しているターミナル・ブラウザーはありません"
+                             : "許可しているもの: \(model.agentGrants.values.map(\.session.name).sorted().joined(separator: ", "))")
                         Spacer()
                         Button("許可を取り消す") { model.revokeAgentGrants() }
                             .disabled(model.agentGrants.isEmpty)
@@ -110,9 +110,9 @@ struct SecuritySettings: View {
                     }
                 }
             } header: {
-                Text("pm コマンド")
+                Text("pm コマンドと Chrome 拡張")
             } footer: {
-                Text("アプリが開いている間は、ターミナルごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。")
+                Text("アプリが開いている間は、ターミナルや Chrome ごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run と Chrome 拡張がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

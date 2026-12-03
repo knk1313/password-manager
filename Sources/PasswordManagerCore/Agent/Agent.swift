@@ -6,14 +6,71 @@ import Glibc
 import Foundation
 
 public struct AgentRequest: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case resolve
+        case list
+        case fill
+    }
+
     public var version: Int
+    public var kind: Kind?
     public var references: [String]
     public var command: String
+    public var url: String?
+    public var itemID: String?
 
     public init(references: [String], command: String) {
         self.version = 1
+        self.kind = nil
         self.references = references
         self.command = command
+    }
+
+    public init(kind: Kind, command: String, url: String? = nil, itemID: String? = nil) {
+        self.version = 1
+        self.kind = kind
+        self.references = []
+        self.command = command
+        self.url = url
+        self.itemID = itemID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        kind = try container.decodeIfPresent(Kind.self, forKey: .kind)
+        references = try container.decodeIfPresent([String].self, forKey: .references) ?? []
+        command = try container.decode(String.self, forKey: .command)
+        url = try container.decodeIfPresent(String.self, forKey: .url)
+        itemID = try container.decodeIfPresent(String.self, forKey: .itemID)
+    }
+}
+
+public struct AgentItem: Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var username: String
+    public var hasPassword: Bool
+    public var hasOneTimeCode: Bool
+
+    public init(_ item: Item) {
+        id = item.id.uuidString
+        title = item.title
+        username = item.username
+        hasPassword = !item.password.isEmpty
+        hasOneTimeCode = TOTPConfiguration(parsing: item.totp) != nil
+    }
+}
+
+public struct AgentCredentials: Codable, Equatable, Sendable {
+    public var username: String
+    public var password: String
+    public var oneTimeCode: String?
+
+    public init(username: String, password: String, oneTimeCode: String?) {
+        self.username = username
+        self.password = password
+        self.oneTimeCode = oneTimeCode
     }
 }
 
@@ -28,11 +85,48 @@ public struct AgentResponse: Codable, Equatable, Sendable {
     public var status: Status
     public var values: [String?]?
     public var message: String?
+    public var items: [AgentItem]?
+    public var credentials: AgentCredentials?
 
-    public init(status: Status, values: [String?]? = nil, message: String? = nil) {
+    public init(
+        status: Status,
+        values: [String?]? = nil,
+        message: String? = nil,
+        items: [AgentItem]? = nil,
+        credentials: AgentCredentials? = nil
+    ) {
         self.status = status
         self.values = values
         self.message = message
+        self.items = items
+        self.credentials = credentials
+    }
+
+    public static func answering(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
+        switch request.kind ?? .resolve {
+        case .resolve:
+            return resolving(request, in: contents, at: date)
+        case .list:
+            guard let url = request.url, URLMatcher.isFillable(url) else {
+                return AgentResponse(status: .error, message: "このページには入力できない")
+            }
+            return AgentResponse(status: .ok, items: URLMatcher.items(in: contents, for: url).map(AgentItem.init))
+        case .fill:
+            guard let url = request.url, URLMatcher.isFillable(url),
+                  let id = request.itemID.flatMap(UUID.init(uuidString:)),
+                  let item = contents.item(id: id), !item.isArchived
+            else {
+                return AgentResponse(status: .error, message: "項目が見つからない")
+            }
+            guard URLMatcher.matches(item, pageURL: url) else {
+                return AgentResponse(status: .error, message: "この項目に保存した URL と、ページの URL が違う")
+            }
+            let code = TOTPConfiguration(parsing: item.totp)?.code(at: date)
+            return AgentResponse(
+                status: .ok,
+                credentials: AgentCredentials(username: item.username, password: item.password, oneTimeCode: code)
+            )
+        }
     }
 
     public static func resolving(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {

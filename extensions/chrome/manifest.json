@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Password Manager",
+  "description": "Password Manager アプリの保管庫から、ログイン画面にユーザー名とパスワードを入れる",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxRdHjif1BKlJdvCCzRDF0hSOQCFZAzvkH7A8uW9i/LAgKU4xUkiWOM9P7YD0POtC+wSIbLq6cFFM7QOdxCsMXjDjH8whIk0YAN87u/pNmjuOyegT735qbE7ox40HfaVNmqX6yW9t5wDXrLle6IP3lZDTLwI4CC+0QTKpZdQdD3pv+PlwYBeMv9PglELDo+Dzrsadb8UG7+TKXiTbOyulHZvxK8c4c4ZnlwQ8BuaU9ciJmDj1S1zyy+9qCcDcMyLLNkEwDnWald6nswupw0ojaUtdqhz8VPbmINtZr1MnLdyTSHUNSomXgLcrKBiBErCdanq1kd+dBM2VYGIDeDbmsQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["nativeMessaging", "activeTab", "scripting"],
+  "action": {
+    "default_title": "Password Manager",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+X",
+        "mac": "Command+Shift+X"
+      }
+    }
+  }
+}

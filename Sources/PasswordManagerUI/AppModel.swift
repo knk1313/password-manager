@@ -487,7 +487,7 @@ public final class AppModel: ObservableObject {
         guard phase == .unlocked else { return AgentResponse(status: .locked) }
         let date = now()
         agentGrants[terminal.key]?.lastUsed = date
-        return AgentResponse.resolving(request, in: contents, at: date)
+        return AgentResponse.answering(request, in: contents, at: date)
     }
 
     func hasValidGrant(_ key: String) -> Bool {
@@ -505,7 +505,7 @@ public final class AppModel: ObservableObject {
         if let pending = pendingAgentApprovals[terminal.key] {
             return await pending.value
         }
-        let reason = "ターミナル（\(terminal.name)）の「\(command.prefix(80))」に保管庫の値を渡す"
+        let reason = "\(terminal.name) の「\(command.prefix(80))」に保管庫の値を渡す"
         let task = Task { () -> Bool in
             do {
                 try await self.biometrics.authorize(reason: reason)
