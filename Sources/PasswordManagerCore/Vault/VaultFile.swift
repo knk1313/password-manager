@@ -16,6 +16,8 @@ public enum VaultError: Error, Equatable, LocalizedError {
     case itemNotFound(String)
     case ambiguousItem(String, [String])
     case invalidMasterPassword(String)
+    case olderThanSeen(seen: Int, found: Int)
+    case snapshotMismatch
 
     public var errorDescription: String? {
         switch self {
@@ -39,6 +41,10 @@ public enum VaultError: Error, Equatable, LocalizedError {
             return "同じ名前の項目が複数ある: \(ref)（IDで指定する: \(ids.joined(separator: ", "))）"
         case .invalidMasterPassword(let reason):
             return reason
+        case .olderThanSeen(let seen, let found):
+            return "保管庫が、この Mac で前に開いたものより古い（前は\(seen)回目、今は\(found)回目の保存）。バックアップや同期で古いファイルに戻った可能性がある。自分で戻したのなら、アプリで「この版を使う」を押すか pm accept-older を実行する"
+        case .snapshotMismatch:
+            return "このバックアップは別の保管庫のもの"
         }
     }
 }

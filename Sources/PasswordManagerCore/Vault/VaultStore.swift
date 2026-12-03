@@ -14,10 +14,15 @@ private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -
 }
 
 public struct VaultStore: Sendable {
-    public let url: URL
+    public static let snapshotInterval: TimeInterval = 24 * 60 * 60
+    public static let snapshotsKept = 30
 
-    public init(url: URL) {
+    public let url: URL
+    public let revisions: RevisionStore?
+
+    public init(url: URL, revisions: RevisionStore? = nil) {
         self.url = url
+        self.revisions = revisions
     }
 
     public static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
@@ -51,12 +56,47 @@ public struct VaultStore: Sendable {
         return try VaultFile.decode(Data(contentsOf: url))
     }
 
-    public func write(_ file: VaultFile, keepBackup: Bool = true) throws {
+    public func write(_ file: VaultFile, keepBackup: Bool = true, at date: Date = Date()) throws {
         try ensureDirectory()
         if keepBackup, exists {
             try atomicWrite(Data(contentsOf: url), to: backupURL)
+            try? snapshotIfDue(at: date)
         }
         try atomicWrite(file.encoded(), to: url)
+    }
+
+    public var snapshotsDirectory: URL { directory.appendingPathComponent("backups", isDirectory: true) }
+
+    public func snapshots() -> [VaultSnapshot] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: snapshotsDirectory.path)) ?? []
+        return names
+            .compactMap { VaultSnapshot(url: snapshotsDirectory.appendingPathComponent($0)) }
+            .sorted { $0.date > $1.date }
+    }
+
+    @discardableResult
+    public func makeSnapshot(at date: Date = Date()) throws -> VaultSnapshot {
+        guard exists else { throw VaultError.noVault(url.path) }
+        try FileManager.default.createDirectory(at: snapshotsDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var stamp = date
+        var destination = snapshotsDirectory.appendingPathComponent(VaultSnapshot.fileName(for: stamp))
+        while FileManager.default.fileExists(atPath: destination.path) {
+            stamp = stamp.addingTimeInterval(0.001)
+            destination = snapshotsDirectory.appendingPathComponent(VaultSnapshot.fileName(for: stamp))
+        }
+        try atomicWrite(Data(contentsOf: url), to: destination)
+        for old in snapshots().dropFirst(VaultStore.snapshotsKept) {
+            try? FileManager.default.removeItem(at: old.url)
+        }
+        guard let snapshot = VaultSnapshot(url: destination) else { throw VaultError.unsupportedFormat }
+        return snapshot
+    }
+
+    func snapshotIfDue(at date: Date) throws {
+        if let newest = snapshots().first, date.timeIntervalSince(newest.date) < VaultStore.snapshotInterval {
+            return
+        }
+        try makeSnapshot(at: date)
     }
 
     public func removeBackup() throws {

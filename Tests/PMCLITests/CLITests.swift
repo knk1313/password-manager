@@ -66,7 +66,7 @@ final class Harness {
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-cli-\(UUID().uuidString)")
-        store = VaultStore(url: directory.appendingPathComponent("vault.pmvault"))
+        store = VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: InMemoryRevisionStore())
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -119,6 +119,37 @@ final class CLITests: XCTestCase {
         let h = try Harness()
         XCTAssertEqual(h.run("init", answers: [pw, pw]), 0, h.err)
         return h
+    }
+
+    func testBackupListAndRestore() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("backups"), 0)
+        XCTAssertTrue(h.err.contains("まだない"))
+        XCTAssertEqual(h.run("add", "Keep", "--category", "password", answers: [pw], stdin: "dummy-keep\n"), 0, h.err)
+        XCTAssertEqual(h.run("backup"), 0, h.err)
+        let name = try XCTUnwrap(h.store.snapshots().first?.name)
+        XCTAssertEqual(h.run("rm", "Keep", "--permanent", answers: [pw]), 0, h.err)
+
+        XCTAssertEqual(h.run("backups"), 0)
+        XCTAssertTrue(h.out.contains(name))
+        XCTAssertEqual(h.run("restore", "vault-nope.pmvault"), 2)
+        XCTAssertEqual(h.run("restore", name, answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "Keep", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-keep")
+    }
+
+    func testOlderVaultNeedsAcceptOlder() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "A", "--category", "password", answers: [pw], stdin: "dummy-a\n"), 0, h.err)
+        let older = try Data(contentsOf: h.store.url)
+        XCTAssertEqual(h.run("add", "B", "--category", "password", answers: [pw], stdin: "dummy-b\n"), 0, h.err)
+        try older.write(to: h.store.url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: h.store.url.path)
+
+        XCTAssertEqual(h.run("get", "A", answers: [pw]), 1)
+        XCTAssertTrue(h.err.contains("accept-older"))
+        XCTAssertEqual(h.run("accept-older", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "A", answers: [pw]), 0, h.err)
     }
 
     func testInitPrintsSecretKeyAndStoresIt() throws {

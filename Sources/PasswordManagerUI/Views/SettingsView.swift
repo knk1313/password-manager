@@ -9,6 +9,8 @@ struct SettingsView: View {
                 .tabItem { Label("一般", systemImage: "gearshape") }
             SecuritySettings()
                 .tabItem { Label("セキュリティ", systemImage: "lock.shield") }
+            BackupSettings()
+                .tabItem { Label("バックアップ", systemImage: "clock.arrow.circlepath") }
         }
         .frame(width: 480)
     }
@@ -152,5 +154,57 @@ struct SecuritySettings: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+}
+
+struct BackupSettings: View {
+    @EnvironmentObject var model: AppModel
+    @State var restoring: VaultSnapshot?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(model.snapshots.prefix(10), id: \.url) { snapshot in
+                    HStack {
+                        Text(snapshot.date.formatted(date: .abbreviated, time: .shortened))
+                        Spacer()
+                        Button("戻す…") { restoring = snapshot }
+                            .disabled(model.phase != .unlocked)
+                    }
+                }
+                if model.snapshots.isEmpty {
+                    Text("まだありません")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("バックアップ")
+            } footer: {
+                Text("保存するたびに、1日1回まで暗号化したままの保管庫を backups フォルダーに残します。新しい30個を残します。戻すときは、戻す前の状態もバックアップに残します。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                HStack {
+                    Button("今すぐ作る") { model.makeSnapshot() }
+                        .disabled(model.phase == .setup)
+                    Spacer()
+                    Button("Finder で表示") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.vaultPath)])
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+        .onAppear { model.refreshSnapshots() }
+        .confirmationDialog(
+            "このバックアップの中身に戻しますか？",
+            isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } }),
+            presenting: restoring
+        ) { snapshot in
+            Button("戻す", role: .destructive) { model.restore(snapshot) }
+        } message: { snapshot in
+            Text("\(snapshot.date.formatted(date: .abbreviated, time: .shortened)) の項目に戻ります。いまの状態もバックアップに残すので、あとで戻せます。")
+        }
     }
 }

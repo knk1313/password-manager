@@ -170,7 +170,10 @@ struct StandardNativePort: NativeMessagePort {
     }
 }
 
-let store = VaultStore(url: VaultStore.defaultURL(environment: processEnvironment))
+let store = VaultStore(
+    url: VaultStore.defaultURL(environment: processEnvironment),
+    revisions: RevisionStores.platformDefault(environment: processEnvironment)
+)
 let agent: AgentConnecting? = processEnvironment["PM_NO_AGENT"] == "1"
     ? nil
     : AgentClient(path: AgentSocket.defaultPath(for: store))

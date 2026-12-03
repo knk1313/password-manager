@@ -32,6 +32,8 @@ cp dist/pm /usr/local/bin/pm
 - 操作がないまま10分たつか、スリープや画面ロックで、保管庫をロックする
 - Watchtower で、弱い・使い回し・`http://` のパスワードを見つける。「漏えいを確認」を押すと、パスワードのハッシュの先頭5文字だけを Have I Been Pwned に送って照合する
 - 「ファイル > パスワードを CSV から読み込む」で、1Password・Apple パスワード・Chrome・Bitwarden・Firefox から書き出した CSV を取り込む。取り込んだあとは CSV を消す
+- 保存のたびに、1日1回まで暗号化したままのバックアップを残す（新しい30個）。「設定 > バックアップ」から戻せる
+- 保管庫のファイルが前に開いたものより古くなっていたら（同期やバックアップで戻ったとき）、開く前に知らせる
 - メニューバーの鍵アイコンから、クイックアクセスとパスワードの生成を使える
 - 「設定 > セキュリティ > pm コマンドと Chrome 拡張からこのアプリの保管庫を使う」を入れると、アプリが開いている間は `pm get`・`pm read`・`pm run` がマスターパスワードを聞かない。ターミナルごとに最初の1回だけ Touch ID かログインパスワードで許可する
 
@@ -104,6 +106,9 @@ pbpaste | pm set myapp GITHUB_TOKEN --create
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
 | `pm passwd` | マスターパスワードを変える |
 | `pm secret-key` | Secret Key を表示する |
+| `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る（保存のたびに1日1回は自動で作る） |
+| `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
+| `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |
 | `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
 
 保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。アプリに頼まずに毎回マスターパスワードで開くときは `PM_NO_AGENT=1` を付ける。

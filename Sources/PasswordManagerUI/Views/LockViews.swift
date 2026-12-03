@@ -79,6 +79,15 @@ struct LockView: View {
             .frame(width: 320)
             ErrorBanner()
                 .frame(maxWidth: 380)
+                .alert(
+                    "保管庫が前より古くなっています",
+                    isPresented: Binding(get: { model.olderVaultMessage != nil }, set: { _ in })
+                ) {
+                    Button("この版を使う", role: .destructive) { model.acceptOlderVault() }
+                    Button("開かない", role: .cancel) { model.rejectOlderVault() }
+                } message: {
+                    Text(model.olderVaultMessage ?? "")
+                }
             HStack {
                 if model.quickUnlockAvailable {
                     Button {
