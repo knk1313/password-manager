@@ -9,6 +9,9 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     case document
     case creditCard
     case identity
+    case database
+    case server
+    case wifi
 
     public var id: String { rawValue }
 
@@ -22,6 +25,9 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .document: return "書類"
         case .creditCard: return "クレジットカード"
         case .identity: return "個人情報"
+        case .database: return "データベース"
+        case .server: return "サーバー"
+        case .wifi: return "Wi-Fi"
         }
     }
 
@@ -35,6 +41,9 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .document: return "doc"
         case .creditCard: return "creditcard"
         case .identity: return "person.text.rectangle"
+        case .database: return "cylinder.split.1x2"
+        case .server: return "server.rack"
+        case .wifi: return "wifi"
         }
     }
 }
@@ -182,6 +191,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
             return notes
         case "url", "website":
             return urls.first ?? ""
+        case "connection-url", "接続url":
+            return databaseURL
         default:
             return customFields.first { $0.label.caseInsensitiveCompare(name) == .orderedSame }?.value
         }

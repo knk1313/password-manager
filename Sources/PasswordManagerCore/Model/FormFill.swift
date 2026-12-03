@@ -33,10 +33,34 @@ public enum ItemTemplate {
                 TemplateField(label: "番地", autocomplete: "address-line1", concealed: false),
                 TemplateField(label: "建物", autocomplete: "address-line2", concealed: false),
             ]
+        case .database:
+            return [
+                TemplateField(label: databaseKind, autocomplete: "", concealed: false),
+                TemplateField(label: host, autocomplete: "", concealed: false),
+                TemplateField(label: port, autocomplete: "", concealed: false),
+                TemplateField(label: databaseName, autocomplete: "", concealed: false),
+            ]
+        case .server:
+            return [
+                TemplateField(label: host, autocomplete: "", concealed: false),
+                TemplateField(label: port, autocomplete: "", concealed: false),
+            ]
+        case .wifi:
+            return [
+                TemplateField(label: networkName, autocomplete: "", concealed: false),
+                TemplateField(label: wifiSecurity, autocomplete: "", concealed: false),
+            ]
         default:
             return []
         }
     }
+
+    public static let databaseKind = "種類"
+    public static let host = "ホスト"
+    public static let port = "ポート"
+    public static let databaseName = "データベース名"
+    public static let networkName = "ネットワーク名"
+    public static let wifiSecurity = "セキュリティ"
 
     public static func customFields(for category: ItemCategory) -> [CustomField] {
         fields(for: category).map { CustomField(label: $0.label, value: "", concealed: $0.concealed) }
@@ -130,12 +154,78 @@ extension Item {
         case .identity:
             let name = [value(forField: "姓") ?? "", value(forField: "名") ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
             return name.isEmpty ? nil : name
+        case .database:
+            let summary = [templateValue(ItemTemplate.databaseKind), templateValue(ItemTemplate.host)].filter { !$0.isEmpty }.joined(separator: " ")
+            return summary.isEmpty ? nil : summary
+        case .server:
+            let host = templateValue(ItemTemplate.host)
+            return host.isEmpty ? nil : host
+        case .wifi:
+            let network = templateValue(ItemTemplate.networkName)
+            return network.isEmpty ? nil : network
         default:
             return nil
         }
     }
 
+    func templateValue(_ label: String) -> String {
+        (customFields.first { $0.label == label }?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var databaseURL: String? {
+        guard category == .database else { return nil }
+        let host = templateValue(ItemTemplate.host)
+        guard !host.isEmpty else { return nil }
+        let schemes = [
+            "postgresql": "postgres", "postgres": "postgres", "mysql": "mysql", "mariadb": "mysql",
+            "mongodb": "mongodb", "redis": "redis", "sqlserver": "sqlserver", "mssql": "sqlserver",
+        ]
+        let kind = templateValue(ItemTemplate.databaseKind).lowercased().filter { !$0.isWhitespace }
+        let scheme = schemes[kind] ?? (kind.isEmpty ? "postgres" : kind.filter { $0.isLetter || $0.isNumber || $0 == "+" })
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
+        var text = scheme + "://"
+        if !username.isEmpty {
+            text += encode(username)
+            if !password.isEmpty { text += ":" + encode(password) }
+            text += "@"
+        }
+        text += host
+        let port = templateValue(ItemTemplate.port)
+        if !port.isEmpty, port.allSatisfy(\.isNumber) { text += ":" + port }
+        let name = templateValue(ItemTemplate.databaseName)
+        if !name.isEmpty { text += "/" + encode(name) }
+        return text
+    }
+
+    public var wifiQRPayload: String? {
+        guard category == .wifi else { return nil }
+        let network = templateValue(ItemTemplate.networkName)
+        guard !network.isEmpty else { return nil }
+        func escape(_ text: String) -> String {
+            var out = ""
+            for character in text {
+                if "\\;,:\"".contains(character) { out.append("\\") }
+                out.append(character)
+            }
+            return out
+        }
+        let declared = templateValue(ItemTemplate.wifiSecurity).uppercased()
+        let security: String
+        if password.isEmpty {
+            security = "nopass"
+        } else if declared.contains("WEP") {
+            security = "WEP"
+        } else {
+            security = "WPA"
+        }
+        var payload = "WIFI:T:\(security);S:\(escape(network));"
+        if !password.isEmpty { payload += "P:\(escape(password));" }
+        return payload + ";"
+    }
+
     public var autofillFields: [String: String] {
+        guard ItemTemplate.isForm(category) else { return [:] }
         var fields: [String: String] = [:]
         for template in ItemTemplate.fields(for: category) {
             guard let value = customFields.first(where: { $0.label == template.label })?.value

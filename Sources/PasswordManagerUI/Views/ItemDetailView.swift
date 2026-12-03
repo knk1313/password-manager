@@ -213,8 +213,26 @@ struct ItemDetailView: View {
                         FieldRow(label: field.label, value: field.value, concealed: field.concealed, monospaced: true)
                         Divider()
                     }
+                    if let connection = item.databaseURL {
+                        FieldRow(label: "接続URL", value: connection, concealed: true, monospaced: true)
+                        Divider()
+                    }
                 }
                 .padding(.horizontal, 4)
+            }
+        }
+        if let payload = item.wifiQRPayload, let image = QRCodeImage.make(payload) {
+            GroupBox("参加用の QR コード") {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(nsImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 160, height: 160)
+                    Text("iPhone や Android のカメラで読むと、このネットワークに参加できる。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(4)
             }
         }
     }
@@ -270,7 +288,7 @@ struct ItemEditView: View {
             Form {
                 Section {
                     TextField("タイトル", text: $draft.title)
-                    if draft.category == .login || draft.category == .apiCredential {
+                    if [.login, .apiCredential, .database, .server].contains(draft.category) {
                         TextField("ユーザー名", text: $draft.username)
                     }
                     if draft.category == .sshKey {

@@ -629,6 +629,19 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("add", "Bad", "--category", "dummy-kind"), 2)
     }
 
+    func testDatabaseItemsGiveConnectionURL() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Dummy DB", "--category", "db", "--username", "dummy-user", answers: [pw], stdin: "dummy-pass@x"), 0, h.err)
+        XCTAssertTrue(h.err.contains("種類・ホスト・ポート・データベース名"), h.err)
+        XCTAssertEqual(h.run("set", "Dummy DB", "ホスト", answers: [pw], stdin: "db.example.com"), 0, h.err)
+        XCTAssertEqual(h.run("set", "Dummy DB", "ポート", answers: [pw], stdin: "5432"), 0, h.err)
+        XCTAssertEqual(h.run("set", "Dummy DB", "データベース名", answers: [pw], stdin: "dummy_db"), 0, h.err)
+        XCTAssertEqual(h.run("get", "Dummy DB", "--field", "connection-url", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.trimmingCharacters(in: .newlines), "postgres://dummy-user:dummy-pass%40x@db.example.com:5432/dummy_db")
+        XCTAssertEqual(h.run("add", "Dummy Wi-Fi", "--category", "wifi", answers: [pw], stdin: "dummy-wifi-pass"), 0, h.err)
+        XCTAssertTrue(h.err.contains("ネットワーク名・セキュリティ"), h.err)
+    }
+
     func testShellPluginsPassTokensToKnownCLIs() throws {
         let h = try initialized()
         let configURL = h.directory.appendingPathComponent("plugins.json")
