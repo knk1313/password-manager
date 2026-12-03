@@ -36,6 +36,15 @@ final class WatchtowerIgnoreTests: XCTestCase {
         XCTAssertEqual(report.ignored[item.id], [.expired])
     }
 
+    func testUpdateKeepsTheIgnoreList() throws {
+        var contents = VaultContents()
+        var item = Item(category: .login, title: "Dummy Kiosk", password: "1234")
+        contents.add(item)
+        item.watchtowerIgnored = [.weak]
+        try contents.update(item)
+        XCTAssertEqual(contents.item(id: item.id)?.watchtowerIgnored, [.weak])
+    }
+
     func testIgnoresSurviveCodingAndUnknownNamesAreDropped() throws {
         var item = Item(category: .login, title: "Dummy", password: "dummy-pass")
         item.watchtowerIgnored = [.weak, .twoFactor]
