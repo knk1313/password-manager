@@ -31,6 +31,13 @@ struct GeneralSettings: View {
             LabeledContent("クイックアクセス") {
                 Text("⌥⌘\\").font(.body.monospaced())
             }
+            Toggle("サイトのアイコンを出す", isOn: Binding(
+                get: { model.siteIconsEnabled },
+                set: { model.siteIconsEnabled = $0 }
+            ))
+            Text("ログインの URL のサイトから直接取り、保管庫の鍵で暗号化してこの Mac に置きます。切るとアイコンを消します。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("保管庫の場所") {
                 Text(model.vaultPath)
                     .font(.caption.monospaced())

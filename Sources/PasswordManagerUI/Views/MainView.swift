@@ -21,6 +21,7 @@ struct MainView: View {
             }
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "検索")
+        .task(id: model.contents.revision) { await model.refreshSiteIcons() }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
@@ -160,9 +161,7 @@ struct ItemRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: item.category.symbolName)
-                .frame(width: 28, height: 28)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            ItemIcon(item: item)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(item.title.isEmpty ? "（無題）" : item.title)
