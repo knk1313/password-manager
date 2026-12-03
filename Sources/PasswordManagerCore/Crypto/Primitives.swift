@@ -109,7 +109,7 @@ public struct SealedData: Codable, Equatable {
 public enum AEAD {
     public static func seal(_ plaintext: Data, key: SymmetricKey, aad: Data) throws -> SealedData {
         let box = try AES.GCM.seal(plaintext, using: key, nonce: AES.GCM.Nonce(), authenticating: aad)
-        return SealedData(nonce: Data(box.nonce), ciphertext: box.ciphertext, tag: box.tag)
+        return SealedData(nonce: Data(box.nonce), ciphertext: Data(box.ciphertext), tag: Data(box.tag))
     }
 
     public static func open(_ sealed: SealedData, key: SymmetricKey, aad: Data) throws -> Data {
@@ -122,7 +122,7 @@ public enum AEAD {
                 ciphertext: sealed.ciphertext,
                 tag: sealed.tag
             )
-            return try AES.GCM.open(box, using: key, authenticating: aad)
+            return Data(try AES.GCM.open(box, using: key, authenticating: aad))
         } catch {
             throw CryptoError.authenticationFailed
         }

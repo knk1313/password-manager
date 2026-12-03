@@ -41,7 +41,7 @@ final class CryptoTests: XCTestCase {
         XCTAssertThrowsError(try AEAD.open(sealed, key: key, aad: Data("other".utf8)))
         sealed.ciphertext[0] ^= 1
         XCTAssertThrowsError(try AEAD.open(sealed, key: key, aad: aad)) {
-            XCTAssertEqual($0 as? CryptoError, .authenticationFailed)
+            XCTAssertEqual($0 as? PasswordManagerCore.CryptoError, .authenticationFailed)
         }
     }
 
