@@ -199,6 +199,15 @@ struct QuickAccessView: View {
     }
 
     func copyPassword() {
+        if let item = current, item.category == .sshKey {
+            guard let key = item.sshKey else {
+                copiedMessage = "秘密鍵を読み取れません"
+                return
+            }
+            model.copy(key.authorizedKey)
+            finish("\(item.title) の公開鍵をコピーした")
+            return
+        }
         copy(\.password, label: "パスワード")
     }
 

@@ -97,11 +97,11 @@ public struct CLI {
     使い方:
       pm init                                保管庫を作り、Secret Key を発行する
       pm ls [検索語] [--archived]             項目の一覧（値は出さない）
-      pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・カスタムフィールド名）
+      pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・public-key・カスタムフィールド名）
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
-                                             C は login・password・api・note
+                                             C は login・password・api・note・ssh（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
       pm gen [--length N] [--no-symbols] [--memorable] [--pin]
@@ -312,7 +312,8 @@ public struct CLI {
         case "password": return .password
         case "api", "apiCredential": return .apiCredential
         case "note", "secureNote": return .secureNote
-        default: throw UsageError(message: "--category は login・password・api・note のどれか")
+        case "ssh", "sshKey": return .sshKey
+        default: throw UsageError(message: "--category は login・password・api・note・ssh のどれか")
         }
     }
 
@@ -326,7 +327,17 @@ public struct CLI {
             throw UsageError(message: "--length は --generate と一緒に使う")
         }
         let password: String
-        if parsed.has("generate") {
+        if category == .sshKey {
+            if parsed.has("generate") {
+                password = SSHKey(comment: parsed.positionals[0]).openSSHPrivateKey
+            } else {
+                guard !env.stdinIsTTY else {
+                    throw UsageError(message: "秘密鍵は標準入力から渡すか（pm add 名前 --category ssh < 鍵のファイル）、--generate で作る")
+                }
+                password = try readSecretValue(label: "秘密鍵")
+            }
+            _ = try SSHKey(parsing: password)
+        } else if parsed.has("generate") {
             let length = Int(parsed.value("length") ?? "24") ?? 24
             guard PasswordGenerator.lengthRange.contains(length) else {
                 throw UsageError(message: "長さは\(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound)にする")
@@ -354,6 +365,9 @@ public struct CLI {
             ))
         }
         env.writeErr("\(title) を足した\n")
+        if category == .sshKey, let key = try? SSHKey(parsing: password) {
+            env.writeOut(key.authorizedKey + "\n")
+        }
     }
 
     func cmdSet(_ args: [String]) throws {

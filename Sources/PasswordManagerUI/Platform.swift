@@ -146,6 +146,7 @@ public enum AutoTypeStep: Equatable, Sendable {
 
 public enum AutoType {
     public static func steps(for item: Item) -> [AutoTypeStep] {
+        guard item.category != .sshKey else { return [] }
         switch (item.username.isEmpty, item.password.isEmpty) {
         case (false, false): return [.text(item.username), .tab, .text(item.password)]
         case (true, false): return [.text(item.password)]

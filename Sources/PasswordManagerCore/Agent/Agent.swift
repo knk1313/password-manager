@@ -244,6 +244,22 @@ public enum AgentSocket {
         return nil
     }
 
+    static func readExact(_ fd: Int32, _ count: Int) -> Data? {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: min(max(count, 1), 64 * 1024))
+        while data.count < count {
+            let want = min(buffer.count, count - data.count)
+            #if canImport(Darwin)
+            let n = Darwin.read(fd, &buffer, want)
+            #else
+            let n = Glibc.read(fd, &buffer, want)
+            #endif
+            if n <= 0 { return nil }
+            data.append(contentsOf: buffer[0..<n])
+        }
+        return data
+    }
+
     static func peer(of fd: Int32) -> AgentPeer? {
         #if canImport(Darwin)
         var uid: uid_t = 0
@@ -292,20 +308,20 @@ public struct AgentClient: Sendable {
     }
 }
 
-public final class AgentServer: @unchecked Sendable {
-    public typealias Handler = @Sendable (AgentRequest, AgentPeer, @escaping @Sendable (AgentResponse) -> Void) -> Void
-
-    public let path: String
-    let handler: Handler
+final class SocketListener: @unchecked Sendable {
+    let path: String
+    let name: String
+    let onClient: @Sendable (Int32) -> Void
     private let lock = NSLock()
     private var listener: Int32 = -1
 
-    public init(path: String, handler: @escaping Handler) {
+    init(path: String, name: String, onClient: @escaping @Sendable (Int32) -> Void) {
         self.path = path
-        self.handler = handler
+        self.name = name
+        self.onClient = onClient
     }
 
-    public func start() throws {
+    func start() throws {
         var address = try AgentSocket.makeAddress(path)
         unlink(path)
         let fd = try AgentSocket.makeSocket()
@@ -327,11 +343,11 @@ public final class AgentServer: @unchecked Sendable {
         listener = fd
         lock.unlock()
         let thread = Thread { [weak self] in self?.acceptLoop(fd) }
-        thread.name = "password-manager.agent"
+        thread.name = name
         thread.start()
     }
 
-    public func stop() {
+    func stop() {
         lock.lock()
         let running = listener >= 0
         listener = -1
@@ -339,7 +355,7 @@ public final class AgentServer: @unchecked Sendable {
         if running { unlink(path) }
     }
 
-    public var isRunning: Bool {
+    var isRunning: Bool {
         lock.lock()
         defer { lock.unlock() }
         return listener >= 0
@@ -357,13 +373,31 @@ public final class AgentServer: @unchecked Sendable {
             if ready <= 0 { continue }
             let client = accept(fd, nil, nil)
             if client < 0 { continue }
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                self?.serve(client)
+            let onClient = self.onClient
+            DispatchQueue.global(qos: .userInitiated).async {
+                onClient(client)
             }
         }
     }
+}
 
-    func serve(_ client: Int32) {
+public final class AgentServer: @unchecked Sendable {
+    public typealias Handler = @Sendable (AgentRequest, AgentPeer, @escaping @Sendable (AgentResponse) -> Void) -> Void
+
+    let listener: SocketListener
+
+    public init(path: String, handler: @escaping Handler) {
+        listener = SocketListener(path: path, name: "password-manager.agent") { client in
+            AgentServer.serve(client, handler: handler)
+        }
+    }
+
+    public var path: String { listener.path }
+    public func start() throws { try listener.start() }
+    public func stop() { listener.stop() }
+    public var isRunning: Bool { listener.isRunning }
+
+    static func serve(_ client: Int32, handler: Handler) {
         AgentSocket.setTimeout(client, seconds: 120)
         let respond: @Sendable (AgentResponse) -> Void = { response in
             var data = (try? JSONEncoder().encode(response)) ?? Data()
