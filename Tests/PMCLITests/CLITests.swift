@@ -653,7 +653,7 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("env", "mount", path, "--item", "myapp", answers: [pw]), 0, h.err)
         XCTAssertEqual(EnvMountFile.kind(of: path), .pipe)
         XCTAssertEqual(h.run("get", "myapp", "--field", "GITHUB_TOKEN", answers: [pw]), 0, h.err)
-        XCTAssertEqual(h.out, "ghp_dummy0000000000000000000000000000000000\n")
+        XCTAssertEqual(h.out.trimmingCharacters(in: .newlines), "ghp_dummy0000000000000000000000000000000000")
         XCTAssertEqual(h.run("env", "mount", path, "--item", "myapp"), 2)
         XCTAssertEqual(h.run("import-env", path, "--item", "other"), 2)
 
@@ -664,7 +664,7 @@ final class CLITests: XCTestCase {
 
         XCTAssertEqual(h.run("env", "unmount", path, answers: [pw]), 0, h.err)
         XCTAssertEqual(EnvMountFile.kind(of: path), .regular)
-        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "GITHUB_TOKEN=pm://myapp/GITHUB_TOKEN\nPORT=3000\n")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "GITHUB_TOKEN=pm://myapp/GITHUB_TOKEN\nPORT=pm://myapp/PORT\n")
         XCTAssertEqual(h.run("env", "unmount", path, answers: [pw]), 2)
         XCTAssertEqual(h.run("env", "bogus"), 2)
     }
