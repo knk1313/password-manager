@@ -821,6 +821,7 @@ final class CLITests: XCTestCase {
         let permissions = try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? NSNumber
         XCTAssertEqual(permissions?.intValue, 0o600)
         XCTAssertNotEqual(h.run("share", "Dummy Shop", "--out", file, answers: [pw]), 0)
+        h.dataFiles[file] = data
 
         XCTAssertNotEqual(h.run("share", "open", file, answers: ["dummy-wrong-words"]), 0)
         XCTAssertTrue(h.err.contains("合言葉が違う"), h.err)
