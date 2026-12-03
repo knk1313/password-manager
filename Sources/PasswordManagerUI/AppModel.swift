@@ -19,6 +19,7 @@ public enum SettingsKey {
     public static let clipboardSeconds = "clipboardSeconds"
     public static let touchID = "touchIDEnabled"
     public static let quickUnlockHours = "quickUnlockHours"
+    public static let cliIntegration = "cliIntegrationEnabled"
 
     static let defaults: [String: Any] = [
         autoLockMinutes: 10,
@@ -26,6 +27,7 @@ public enum SettingsKey {
         clipboardSeconds: 90,
         touchID: true,
         quickUnlockHours: 12,
+        cliIntegration: false,
     ]
 }
 
@@ -43,8 +45,17 @@ enum AppError: Error, LocalizedError {
     }
 }
 
+public struct AgentGrant: Equatable, Sendable {
+    public var session: TerminalSession
+    public var grantedAt: Date
+    public var lastUsed: Date
+}
+
 @MainActor
 public final class AppModel: ObservableObject {
+    public static let agentIdleLimit: TimeInterval = 10 * 60
+    public static let agentMaxAge: TimeInterval = 12 * 3600
+
     public enum Phase: Equatable {
         case setup
         case locked
@@ -63,6 +74,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var quickUnlockAvailable = false
     @Published public private(set) var compromisedPasswords: Set<String> = []
     @Published public private(set) var breachCheck: BreachCheckState = .notRun
+    @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
+    @Published public private(set) var agentProblem: String?
 
     public enum BreachCheckState: Equatable {
         case notRun
@@ -78,6 +91,8 @@ public final class AppModel: ObservableObject {
     let minimumIterations: Int
     let biometrics: BiometricAuthenticator
     let clipboard: ClipboardManager
+    let terminalSession: @Sendable (AgentPeer) -> TerminalSession
+    let now: () -> Date
 
     private var session: VaultSession?
     private(set) var secretKey: SecretKey?
@@ -85,6 +100,8 @@ public final class AppModel: ObservableObject {
     private var quickUnlockExpiry: Date?
     private var observers: [NSObjectProtocol] = []
     private var idleTimer: Timer?
+    private var agentServer: AgentServer?
+    private var pendingAgentApprovals: [String: Task<Bool, Never>] = [:]
 
     public init(
         store: VaultStore = VaultStore(url: VaultStore.defaultURL()),
@@ -93,7 +110,9 @@ public final class AppModel: ObservableObject {
         iterations: Int = KDFParameters.defaultIterations,
         minimumIterations: Int = KDFParameters.minimumIterations,
         biometrics: BiometricAuthenticator = SystemBiometrics(),
-        clipboard: ClipboardManager = ClipboardManager()
+        clipboard: ClipboardManager = ClipboardManager(),
+        terminalSession: @escaping @Sendable (AgentPeer) -> TerminalSession = TerminalSession.of,
+        now: @escaping () -> Date = Date.init
     ) {
         defaults.register(defaults: SettingsKey.defaults)
         self.store = store
@@ -103,6 +122,8 @@ public final class AppModel: ObservableObject {
         self.minimumIterations = minimumIterations
         self.biometrics = biometrics
         self.clipboard = clipboard
+        self.terminalSession = terminalSession
+        self.now = now
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
     }
@@ -113,6 +134,8 @@ public final class AppModel: ObservableObject {
     public var clipboardSeconds: Int { defaults.integer(forKey: SettingsKey.clipboardSeconds) }
     public var touchIDEnabled: Bool { defaults.bool(forKey: SettingsKey.touchID) }
     public var biometricsAvailable: Bool { biometrics.isAvailable }
+    public var cliIntegrationEnabled: Bool { defaults.bool(forKey: SettingsKey.cliIntegration) }
+    public var agentRunning: Bool { agentServer?.isRunning ?? false }
 
     func refreshLockState() {
         guard phase != .setup else { return }
@@ -147,6 +170,7 @@ public final class AppModel: ObservableObject {
             }
             emergencyKit = key
             finishUnlock(session, key: key)
+            updateAgentServer()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -225,6 +249,7 @@ public final class AppModel: ObservableObject {
         compromisedPasswords = []
         breachCheck = .notRun
         emergencyKit = nil
+        agentGrants = [:]
         phase = .locked
         if !touchIDEnabled { forgetQuickUnlock() }
         refreshLockState()
@@ -406,6 +431,7 @@ public final class AppModel: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in self?.reloadFromDisk() }
         })
+        updateAgentServer()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIdle() }
         }
@@ -421,7 +447,90 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func updateAgentServer() {
+        guard cliIntegrationEnabled, phase != .setup else {
+            agentServer?.stop()
+            agentServer = nil
+            agentGrants = [:]
+            agentProblem = nil
+            return
+        }
+        guard agentServer == nil else { return }
+        let server = AgentServer(path: AgentSocket.defaultPath(for: store)) { [weak self] request, peer, respond in
+            Task { @MainActor in
+                guard let self else {
+                    respond(AgentResponse(status: .locked))
+                    return
+                }
+                respond(await self.handleAgentRequest(request, from: peer))
+            }
+        }
+        do {
+            try server.start()
+            agentServer = server
+            agentProblem = nil
+        } catch {
+            agentProblem = error.localizedDescription
+        }
+    }
+
+    public func handleAgentRequest(_ request: AgentRequest, from peer: AgentPeer) async -> AgentResponse {
+        guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
+        let terminal = terminalSession(peer)
+        if !hasValidGrant(terminal.key) {
+            guard await approve(terminal, command: request.command) else {
+                return AgentResponse(status: .denied, message: "Password Manager で許可されなかった")
+            }
+        }
+        guard phase == .unlocked else { return AgentResponse(status: .locked) }
+        reloadFromDisk()
+        guard phase == .unlocked else { return AgentResponse(status: .locked) }
+        let date = now()
+        agentGrants[terminal.key]?.lastUsed = date
+        return AgentResponse.resolving(request, in: contents, at: date)
+    }
+
+    func hasValidGrant(_ key: String) -> Bool {
+        guard let grant = agentGrants[key] else { return false }
+        let date = now()
+        if date.timeIntervalSince(grant.lastUsed) > AppModel.agentIdleLimit
+            || date.timeIntervalSince(grant.grantedAt) > AppModel.agentMaxAge {
+            agentGrants[key] = nil
+            return false
+        }
+        return true
+    }
+
+    func approve(_ terminal: TerminalSession, command: String) async -> Bool {
+        if let pending = pendingAgentApprovals[terminal.key] {
+            return await pending.value
+        }
+        let reason = "ターミナル（\(terminal.name)）の「\(command.prefix(80))」に保管庫の値を渡す"
+        let task = Task { () -> Bool in
+            do {
+                try await self.biometrics.authorize(reason: reason)
+                return true
+            } catch {
+                return false
+            }
+        }
+        pendingAgentApprovals[terminal.key] = task
+        let approved = await task.value
+        pendingAgentApprovals[terminal.key] = nil
+        if approved, phase == .unlocked {
+            let date = now()
+            agentGrants[terminal.key] = AgentGrant(session: terminal, grantedAt: date, lastUsed: date)
+        }
+        return approved && phase == .unlocked
+    }
+
+    public func revokeAgentGrants() {
+        agentGrants = [:]
+    }
+
     public func prepareForQuit() {
+        agentServer?.stop()
+        agentServer = nil
         clipboard.clearNowIfOwned()
         forgetQuickUnlock()
         lock()

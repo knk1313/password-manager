@@ -277,3 +277,133 @@ final class AppModelImportTests: XCTestCase {
         XCTAssertEqual(model.contents.items.count, 1)
     }
 }
+
+final class Box<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}
+
+@MainActor
+final class AppModelAgentTests: XCTestCase {
+    let password = "dummy-orange-kettle-42"
+    var directory: URL!
+    var defaults: UserDefaults!
+    var biometrics: FakeBiometrics!
+    let clock = Box(Date(timeIntervalSince1970: 1_000_000))
+    let terminal = Box(TerminalSession(key: "tty:1", name: "zsh"))
+
+    override func setUp() async throws {
+        directory = URL(fileURLWithPath: "/tmp/pmui-\(UUID().uuidString.prefix(8))")
+        let suite = "pm-ui-agent-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey: SettingsKey.cliIntegration)
+        biometrics = FakeBiometrics()
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func makeModel() async -> AppModel {
+        let clock = self.clock
+        let terminal = self.terminal
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault")),
+            secretKeys: InMemorySecretKeyStore(),
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: NSPasteboard(name: NSPasteboard.Name("pm-ui-agent-\(UUID().uuidString)"))),
+            terminalSession: { _ in terminal.value },
+            now: { clock.value }
+        )
+        await model.createVault(password: password, confirmation: password)
+        model.save(Item(category: .apiCredential, title: "Tokens", customFields: [CustomField(label: "TOKEN", value: "dummy-token-1")]))
+        return model
+    }
+
+    let request = AgentRequest(references: ["pm://Tokens/TOKEN", "pm://Tokens/none"], command: "pm run node")
+    let peer = AgentPeer(uid: getuid(), pid: getpid())
+
+    func testAsksOncePerTerminal() async {
+        let model = await makeModel()
+        let first = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(first, AgentResponse(status: .ok, values: ["dummy-token-1", nil]))
+        XCTAssertEqual(biometrics.prompts, 1)
+        _ = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(biometrics.prompts, 1)
+        XCTAssertEqual(model.agentGrants["tty:1"]?.session.name, "zsh")
+
+        terminal.value = TerminalSession(key: "tty:2", name: "bash")
+        _ = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(biometrics.prompts, 2)
+        XCTAssertEqual(model.agentGrants.count, 2)
+    }
+
+    func testDeniedWithoutApproval() async {
+        let model = await makeModel()
+        biometrics.succeeds = false
+        let response = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(response.status, .denied)
+        XCTAssertNil(response.values)
+        XCTAssertTrue(model.agentGrants.isEmpty)
+    }
+
+    func testGrantExpiresAndLockClearsIt() async {
+        let model = await makeModel()
+        _ = await model.handleAgentRequest(request, from: peer)
+        clock.value = clock.value.addingTimeInterval(9 * 60)
+        _ = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(biometrics.prompts, 1)
+        clock.value = clock.value.addingTimeInterval(11 * 60)
+        _ = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(biometrics.prompts, 2)
+
+        model.lock()
+        XCTAssertTrue(model.agentGrants.isEmpty)
+        let locked = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(locked.status, .locked)
+        XCTAssertEqual(biometrics.prompts, 2)
+    }
+
+    func testGrantEndsAfterMaxAge() async {
+        let model = await makeModel()
+        for _ in 0..<85 {
+            _ = await model.handleAgentRequest(request, from: peer)
+            clock.value = clock.value.addingTimeInterval(9 * 60)
+        }
+        XCTAssertEqual(biometrics.prompts, 2)
+    }
+
+    func testDisabledSettingAnswersLocked() async {
+        let model = await makeModel()
+        defaults.set(false, forKey: SettingsKey.cliIntegration)
+        let response = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(response.status, .locked)
+        XCTAssertEqual(biometrics.prompts, 0)
+    }
+
+    func testServesOverSocket() async throws {
+        let model = await makeModel()
+        model.updateAgentServer()
+        XCTAssertTrue(model.agentRunning, model.agentProblem ?? "")
+        let path = AgentSocket.defaultPath(for: VaultStore(url: directory.appendingPathComponent("vault.pmvault")))
+        let request = self.request
+        let response = try await Task.detached {
+            try AgentClient(path: path, timeoutSeconds: 10).send(request)
+        }.value
+        XCTAssertEqual(response, AgentResponse(status: .ok, values: ["dummy-token-1", nil]))
+
+        defaults.set(false, forKey: SettingsKey.cliIntegration)
+        model.updateAgentServer()
+        XCTAssertFalse(model.agentRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+}

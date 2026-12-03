@@ -53,6 +53,7 @@ struct SecuritySettings: View {
     @AppStorage(SettingsKey.lockOnSleep) var lockOnSleep = true
     @AppStorage(SettingsKey.touchID) var touchID = true
     @AppStorage(SettingsKey.quickUnlockHours) var quickUnlockHours = 12
+    @AppStorage(SettingsKey.cliIntegration) var cliIntegration = false
     @State var newPassword = ""
     @State var confirmation = ""
     @State var changed = false
@@ -89,6 +90,29 @@ struct SecuritySettings: View {
                 Text(model.biometricsAvailable
                      ? "アプリを終了すると、次はマスターパスワードが要ります。"
                      : "この Mac では Touch ID が使えません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("pm コマンドからこのアプリの保管庫を使う", isOn: $cliIntegration)
+                    .onChange(of: cliIntegration) { _, _ in model.updateAgentServer() }
+                if cliIntegration {
+                    HStack {
+                        Text(model.agentGrants.isEmpty
+                             ? "許可しているターミナルはありません"
+                             : "許可しているターミナル: \(model.agentGrants.values.map(\.session.name).sorted().joined(separator: ", "))")
+                        Spacer()
+                        Button("許可を取り消す") { model.revokeAgentGrants() }
+                            .disabled(model.agentGrants.isEmpty)
+                    }
+                    if let problem = model.agentProblem {
+                        Text(problem).foregroundStyle(.red)
+                    }
+                }
+            } header: {
+                Text("pm コマンド")
+            } footer: {
+                Text("アプリが開いている間は、ターミナルごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

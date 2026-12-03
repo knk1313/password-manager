@@ -2,10 +2,18 @@ import AppKit
 import Carbon.HIToolbox
 import Foundation
 import LocalAuthentication
+import PasswordManagerCore
 
 public protocol BiometricAuthenticator {
     var isAvailable: Bool { get }
     func authenticate(reason: String) async throws
+    func authorize(reason: String) async throws
+}
+
+extension BiometricAuthenticator {
+    public func authorize(reason: String) async throws {
+        try await authenticate(reason: reason)
+    }
 }
 
 public struct SystemBiometrics: BiometricAuthenticator {
@@ -19,6 +27,48 @@ public struct SystemBiometrics: BiometricAuthenticator {
         let context = LAContext()
         context.localizedFallbackTitle = ""
         _ = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+    }
+
+    public func authorize(reason: String) async throws {
+        _ = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+    }
+}
+
+public struct TerminalSession: Equatable, Sendable {
+    public var key: String
+    public var name: String
+
+    public init(key: String, name: String) {
+        self.key = key
+        self.name = name
+    }
+
+    static func processInfo(_ pid: pid_t) -> kinfo_proc? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info
+    }
+
+    static func command(of info: kinfo_proc) -> String {
+        var comm = info.kp_proc.p_comm
+        return withUnsafeBytes(of: &comm) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+
+    public static func of(_ peer: AgentPeer) -> TerminalSession {
+        guard let info = processInfo(peer.pid) else {
+            return TerminalSession(key: "pid:\(peer.pid)", name: "pid \(peer.pid)")
+        }
+        let parent = info.kp_eproc.e_ppid
+        let name = processInfo(parent).map(command(of:)) ?? "pid \(parent)"
+        let tty = info.kp_eproc.e_tdev
+        if tty != -1 {
+            return TerminalSession(key: "tty:\(tty)", name: name)
+        }
+        return TerminalSession(key: "pid:\(parent)", name: name)
     }
 }
 
