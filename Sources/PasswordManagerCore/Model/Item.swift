@@ -284,6 +284,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         folderID = edited.folderID
         signInWith = edited.signInWith.flatMap { $0.account.isEmpty && $0.provider == .other ? nil : $0 }
         expiresAt = edited.expiresAt
+        watchtowerIgnored = edited.watchtowerIgnored
         if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {
             expiresAt = expiry.firstDayAfter
         }
