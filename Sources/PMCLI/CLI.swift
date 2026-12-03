@@ -121,7 +121,7 @@ public struct CLI {
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
-                                             C は login・password・api・note・ssh・document（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
+                                             C は login・password・api・note・ssh・document・card・identity（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
