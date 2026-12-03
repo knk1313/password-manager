@@ -476,6 +476,43 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(fetched.value.count, 2)
     }
 
+    func testShareFileOpensIntoAnotherVault() async throws {
+        let sender = await makeUnlockedModel()
+        let item = Item(category: .login, title: "Dummy Shop", username: "dummy-user", password: "dummy-shared-pass", urls: ["https://dummy.example.com"])
+        sender.save(item)
+        let share = try await sender.makeShareFile(for: item.id, days: 7, includeFiles: true)
+        XCTAssertNil(share.data.range(of: Data("dummy-shared-pass".utf8)))
+
+        let other = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let model = AppModel(
+            store: VaultStore(url: other.appendingPathComponent("vault.pmvault"), revisions: InMemoryRevisionStore()),
+            secretKeys: InMemorySecretKeyStore(),
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard)
+        )
+        await model.createVault(password: password, confirmation: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        do {
+            try await model.receiveShare(share.data, passphrase: "dummy-wrong-words")
+            XCTFail("違う合言葉で開けた")
+        } catch {
+            XCTAssertEqual(error as? ItemShareError, .wrongPassphrase)
+        }
+        let received = try await model.receiveShare(share.data, passphrase: share.passphrase)
+        XCTAssertEqual(received?.password, "dummy-shared-pass")
+        XCTAssertNotEqual(received?.id, item.id)
+        XCTAssertEqual(model.selectedItemID, received?.id)
+        XCTAssertEqual(model.contents.activeItems.filter { $0.title == "Dummy Shop" }.count, 1)
+
+        model.lock()
+        let locked = try await model.receiveShare(share.data, passphrase: share.passphrase)
+        XCTAssertNil(locked)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))
