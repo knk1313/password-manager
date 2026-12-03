@@ -151,6 +151,32 @@ struct SecuritySettings: View {
                     .foregroundStyle(.secondary)
             }
             if model.phase == .unlocked {
+                Section {
+                    if model.contents.envMounts.isEmpty {
+                        Text("マウントした .env はありません")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.contents.envMounts, id: \.path) { mount in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((mount.path as NSString).abbreviatingWithTildeInPath)
+                                    .font(.callout.monospaced())
+                                    .textSelection(.enabled)
+                                Text("参照 \(mount.references.count)件・" + (EnvMountFile.kind(of: mount.path) == .pipe ? "パイプ" : "パイプがない"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("外す") { model.unmountEnv(mount.path) }
+                        }
+                    }
+                } header: {
+                    Text(".env のマウント")
+                } footer: {
+                    Text("pm env mount で .env を名前付きパイプにすると、アプリを開いているあいだ、読まれるたびに保管庫の値を渡します。ロックを解除したあと最初に読まれたときに Touch ID で許可します。外すと、参照だけのふつうのファイルに戻します。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section("マスターパスワードを変える") {
                     SecureField("新しいマスターパスワード", text: $newPassword)
                     SecureField("もう一度", text: $confirmation)

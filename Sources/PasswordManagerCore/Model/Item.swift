@@ -230,16 +230,19 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
 public struct VaultContents: Codable, Equatable, Sendable {
     public var items: [Item]
     public var revision: Int
+    public var envMounts: [EnvMount]
 
-    public init(items: [Item] = [], revision: Int = 0) {
+    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = []) {
         self.items = items
         self.revision = revision
+        self.envMounts = envMounts
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         items = try container.decode([Item].self, forKey: .items)
         revision = try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
+        envMounts = try container.decodeIfPresent([EnvMount].self, forKey: .envMounts) ?? []
     }
 
     public var activeItems: [Item] { items.filter { !$0.isArchived } }
