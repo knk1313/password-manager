@@ -30,11 +30,11 @@ cp dist/pm /usr/local/bin/pm
 - どのアプリにいても `⌥⌘\` でクイックアクセスを開き、探して `↩` でパスワード、`⇧↩` でユーザー名、`⌥↩` でワンタイムパスワードをコピーする。`⌘↩` なら、開く前に使っていたアプリにユーザー名・Tab・パスワードを打ち込む（初回はシステム設定の「アクセシビリティ」で許可する）
 - コピーした値は90秒後にクリップボードから消える。クリップボード履歴アプリには残さない印を付ける
 - 操作がないまま10分たつか、スリープや画面ロックで、保管庫をロックする
-- Watchtower で、弱い・使い回し・`http://` のパスワードを見つける。「漏えいを確認」を押すと、パスワードのハッシュの先頭5文字だけを Have I Been Pwned に送って照合する。「2段階認証を確認」を押すと、ワンタイムパスワードを使えるサイトの一覧を [2fa.directory](https://2fa.directory/) から丸ごと取り、まだワンタイムパスワードを入れていないログインを知らせる（保管庫の中身は送らない。一覧は7日間使い回す）
+- Watchtower で、弱い・使い回し・`http://` のパスワードを見つける。「漏えいを確認」を押すと、パスワードのハッシュの先頭5文字だけを Have I Been Pwned に送って照合する。「2段階認証を確認」を押すと、[2fa.directory](https://2fa.directory/) の一覧と手元で照らし合わせ、ワンタイムパスワードを使えるのに入れていないログインを知らせる
 - 「ファイル > 保管庫を書き出す」で、CSV（ほかのパスワードマネージャー向け）か JSON（添付も含めてすべて）に書き出す。ロックを解いていても、マスターパスワードをもう一度聞く
-- 「ファイル > パスワードを CSV から読み込む」で、1Password・Apple パスワード・Chrome・Bitwarden・Firefox から書き出した CSV を取り込む。取り込んだあとは CSV を消す
+- 「ファイル > パスワードを CSV から読み込む」で、1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
 - 保存のたびに、1日1回まで暗号化したままのバックアップを残す（新しい30個）。「設定 > バックアップ」から戻せる
-- 保管庫のファイルが前に開いたものより古くなっていたら（同期やバックアップで戻ったとき）、開く前に知らせる
+- 保管庫のファイルが古いものに戻されていたら、開く前に知らせる
 - メニューバーの鍵アイコンから、クイックアクセスとパスワードの生成を使える
 - 「SSH キー」の項目の鍵を、SSH エージェントとして `ssh` と `git` に使わせる（設定で入れたときだけ）。秘密鍵は保管庫から出ない。設定は [docs/ssh.md](docs/ssh.md)
 - トークンや証明書に期限を付けると、切れる14日前から Watchtower が知らせる。`pm expiring` でも一覧できる
@@ -83,8 +83,6 @@ pm get GitHub                                                  # パスワード
 pm get GitHub --copy                                           # クリップボードに写し、90秒後に消す
 pm get GitHub --field otp                                      # ワンタイムパスワード
 pm add "GitHub SSH" --category ssh --generate                   # Ed25519 の鍵を作り、公開鍵を出す
-pm add "myapp 証明書" --category document --file server.pem     # ファイルごと保管する
-pm file "myapp 証明書" --out server.pem                          # ファイルを書き出す（0600）
 pm expire "GitHub token" 2027-03-01                            # 期限を付ける（none で外す）
 pm gen --length 32                                             # 保存せずに作るだけ
 ```
@@ -97,7 +95,7 @@ mv .env.pm .env
 pm run --env-file .env -- npm run dev
 ```
 
-`import-env` は、`.env` の値を `myapp` という API クレデンシャルの項目に移し、値を `pm://myapp/GITHUB_TOKEN` のような参照に置き換えた内容を出す。参照だけの `.env` は、Git に入れても秘密は漏れない（それでも入れないほうがよい）。
+`import-env` は、`.env` の値を `myapp` という API クレデンシャルの項目に移し、値を `pm://myapp/GITHUB_TOKEN` のような参照に置き換えた内容を出す。参照だけなら、漏れても秘密は出ない。
 
 1つのトークンを足すときは、標準入力から渡す。
 
@@ -121,11 +119,11 @@ pm inject --in config.yml.tpl --out config.yml
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
 | `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
-| `pm export --format csv --out F` | 保管庫を平文で書き出す。毎回マスターパスワードを聞く。CSV はほかのパスワードマネージャー向けで、添付は入らない。`--format json` は添付も含めてすべて |
-| `pm import-json FILE` | `pm export --format json` で書いたファイルを取り込む。同じ項目はもうあれば飛ばす |
+| `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
+| `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |
 | `pm passwd` | マスターパスワードを変える |
 | `pm secret-key` | Secret Key を表示する |
-| `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る（保存のたびに1日1回は自動で作る） |
+| `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |
 | `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
