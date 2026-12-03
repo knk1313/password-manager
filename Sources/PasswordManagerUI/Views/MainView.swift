@@ -312,6 +312,7 @@ struct WatchtowerSummary: View {
                 summary("http", report.unsecuredWebsites.count)
                 summary("期限", report.expired.count + report.expiringSoon.count)
                 summary("2段階", report.twoFactorAvailable.count)
+                summary("サイト", report.breachedSites.count)
             }
             HStack {
                 switch model.breachCheck {
@@ -353,12 +354,41 @@ struct WatchtowerSummary: View {
                 .help("2fa.directory から、ワンタイムパスワードを使えるサイトの一覧を丸ごと取って手元で照らし合わせる。保管庫の中身は送らない。一覧は7日間使い回す")
             }
             .font(.caption)
+            HStack {
+                switch model.siteBreachCheck {
+                case .notRun:
+                    Text(model.breachedSites == nil ? "サイトの漏えいの確認はまだ" : "サイトの漏えい: 前に取った一覧で確認")
+                        .foregroundStyle(.secondary)
+                case .running:
+                    ProgressView().controlSize(.small)
+                case .finished(let date):
+                    Text("サイトの漏えいの一覧: \(date.formatted(date: .abbreviated, time: .omitted))")
+                        .foregroundStyle(.secondary)
+                case .failed(let message):
+                    Text(message).foregroundStyle(.red).lineLimit(2)
+                }
+                if model.breachedSites != nil, let home = URL(string: BreachedSites.homepage) {
+                    Link("出典: \(BreachedSites.source)（\(BreachedSites.license)）", destination: home)
+                }
+                Spacer()
+                Button("サイトの漏えいを確認") {
+                    Task { await model.checkSiteBreaches() }
+                }
+                .disabled(isSiteBreachRunning)
+                .help("Have I Been Pwned から、漏えいがあったサイトの一覧を丸ごと取って手元で照らし合わせる。保管庫の中身は送らない。漏えいの日より前から同じパスワードのログインを知らせる。一覧は7日間使い回す")
+            }
+            .font(.caption)
         }
         .padding(12)
     }
 
     var isRunning: Bool {
         if case .running = model.breachCheck { return true }
+        return false
+    }
+
+    var isSiteBreachRunning: Bool {
+        if case .running = model.siteBreachCheck { return true }
         return false
     }
 

@@ -12,7 +12,7 @@
 - **自動ロック**：スリープ・画面ロック・無操作の時間でロック（[サポート](https://support.1password.com/unlock-auto-lock/)）→ 採る
 - **クリップボード**：90秒で消す（既定でオン）（[サポート](https://support.1password.com/copy-passwords)）→ 採った
 - **Quick Access**：⌥⌘\ で開く検索窓から、コピーや自動入力をする（[サポート](https://support.1password.com/quick-access/)）→ 採る（自動入力は除く）
-- **Watchtower**：弱い・使い回し・http・期限切れを手元で調べる。漏洩の確認は SHA-1 の先頭5文字だけを Have I Been Pwned に送る（[サポート](https://support.1password.com/watchtower-privacy/)）→ 採った
+- **Watchtower**：弱い・使い回し・http・期限切れを手元で調べる。漏洩の確認は SHA-1 の先頭5文字だけを Have I Been Pwned に送る（[サポート](https://support.1password.com/watchtower-privacy/)）→ 採った。漏えいがあったサイトは、鍵の要らない一覧（[API](https://haveibeenpwned.com/API/v3)、CC BY 4.0）を丸ごと取って手元で照らす
 - **項目の種類**：ログイン、パスワード、セキュアノート、API クレデンシャル、クレジットカード、ID、SSH 鍵など22種。カスタムフィールドとセクション（[サポート](https://support.1password.com/item-categories)）→ まず4種とカスタムフィールド
 - **アーカイブと削除**：アーカイブ、最近削除（30日）、完全に削除。項目の履歴（[サポート](https://support.1password.com/archive-delete-items/)）→ アーカイブ、最近削除（30日）を採った。履歴はパスワードに加え、隠すフィールドとワンタイムパスワードの前の値も残し、戻せるようにした
 - **CLI の参照**：`op://保管庫/項目/[セクション/]フィールド`、`?attribute=otp`、`op run`・`op inject`（[参照の書き方](https://www.1password.dev/cli/secret-reference-syntax.md)）→ `pm://[フォルダ/]項目/フィールド` と `pm run` にした。保管庫は1つにし、1Password の保管庫にあたるものはフォルダにした
