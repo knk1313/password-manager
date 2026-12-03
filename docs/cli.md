@@ -25,6 +25,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |
 | `pm passwd` | マスターパスワードを変える |
 | `pm secret-key` | Secret Key を表示する |
+| `pm emergency-kit` | 緊急キットを出す。`--out kit.pdf` なら印刷用の PDF（Mac だけ）、ほかの拡張子なら文字で書く。印刷したらファイルは消す |
 | `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |

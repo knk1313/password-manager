@@ -6,7 +6,7 @@
 
 - **Two-Secret Key Derivation**：マスターパスワード（前後の空白を取り NFKD）を PBKDF2-HMAC-SHA256 650,000回で引き延ばし、Secret Key を HKDF したものと XOR して AUK にする。AUK で鍵の束を包み、保管庫の鍵は乱数（[Security Design](https://agilebits.github.io/security-design/deepKeys.html)）→ 採った
 - **Secret Key**：128ビット強の乱数を、紛らわしい文字を除いた31種の文字で表す。サーバーが漏れても総当たりできなくする仕組みで、端末が乗っ取られたときは守れない（[apsk](https://agilebits.github.io/security-design/apsk.html)）→ 採った。クラウドに同期しないこのアプリでは、保管庫のファイルがバックアップなどで外に出たときに効く
-- **緊急キット**：Secret Key を印刷し、マスターパスワードは手で書く欄にする → 採った（表示のみ。PDF は今後）
+- **緊急キット**：Secret Key を印刷し、マスターパスワードは手で書く欄にする → 採った（印刷用の PDF も出せる）
 - **項目の暗号化**：概要（名前、URL、タグ）も詳細も暗号化する → 採った（全体を1つの暗号文にする）
 - **Touch ID（Mac）**：Secure Enclave の鍵で包んだ秘密をディスクに置き、決めた時間が過ぎるか指紋が変わると消す（[サポート](https://support.1password.com/touch-id-apple-watch-security-mac/)）→ 同じことには App ID の署名が要るため、まずはアプリが動いている間だけ使う方式にする
 - **自動ロック**：スリープ・画面ロック・無操作の時間でロック（[サポート](https://support.1password.com/unlock-auto-lock/)）→ 採る
