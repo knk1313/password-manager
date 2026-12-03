@@ -50,7 +50,7 @@ final class FakePort: NativeMessagePort {
 
 final class Harness {
     let directory: URL
-    let store: VaultStore
+    var store: VaultStore
     let keys = InMemorySecretKeyStore()
     let runner = RecordingRunner()
     let clipboard = RecordingClipboard()
@@ -69,7 +69,11 @@ final class Harness {
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-cli-\(UUID().uuidString)")
-        store = VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: InMemoryRevisionStore())
+        store = VaultStore(
+            url: directory.appendingPathComponent("vault.pmvault"),
+            revisions: InMemoryRevisionStore(),
+            locationFile: directory.appendingPathComponent(VaultLocation.fileName)
+        )
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -739,6 +743,35 @@ final class CLITests: XCTestCase {
         XCTAssertFalse(h.err.contains("pm sync"))
         h.run("sync", answers: [pw])
         XCTAssertTrue(h.err.contains("まとめる版はなかった"), h.err)
+    }
+
+    func testVaultMoveAndUse() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Token", "--category", "password", answers: [pw], stdin: "dummy-token\n")
+        XCTAssertEqual(h.run("vault"), 0, h.err)
+        XCTAssertEqual(h.out, h.store.url.path + "\n")
+
+        let cloud = h.directory.appendingPathComponent("cloud", isDirectory: true)
+        XCTAssertEqual(h.run("vault", "move", cloud.path, answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("pm vault use"), h.err)
+        let moved = cloud.appendingPathComponent(VaultStore.fileName)
+        XCTAssertFalse(h.store.exists)
+        XCTAssertEqual(VaultLocation.read(h.directory.appendingPathComponent(VaultLocation.fileName))?.path, moved.standardizedFileURL.path)
+
+        h.store = VaultStore(
+            url: moved,
+            revisions: h.store.revisions,
+            supportDirectory: h.directory,
+            locationFile: h.directory.appendingPathComponent(VaultLocation.fileName)
+        )
+        XCTAssertEqual(h.run("vault"), 0)
+        XCTAssertTrue(h.err.contains("pm vault move"), h.err)
+        h.run("ls", answers: [pw])
+        XCTAssertTrue(h.out.contains("Dummy Token"), h.out)
+
+        XCTAssertNotEqual(h.run("vault", "use", h.directory.appendingPathComponent("missing.pmvault").path), 0)
+        XCTAssertTrue(h.err.contains("保管庫のファイルではない"), h.err)
+        XCTAssertNotEqual(h.run("vault", "move"), 0)
     }
 
     func testEmergencyKitWritesTheSecretKey() throws {

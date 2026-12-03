@@ -315,7 +315,7 @@ public enum AgentSocket {
     public static let maxResponseBytes = 16 * 1024 * 1024
 
     public static func defaultPath(for store: VaultStore) -> String {
-        store.url.deletingLastPathComponent().appendingPathComponent("agent.sock").path
+        store.supportDirectory.appendingPathComponent("agent.sock").path
     }
 
     static func makeAddress(_ path: String) throws -> sockaddr_un {

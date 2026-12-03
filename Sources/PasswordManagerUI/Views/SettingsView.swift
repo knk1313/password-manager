@@ -42,10 +42,33 @@ struct GeneralSettings: View {
                 Button("Finder で表示") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.vaultPath)])
                 }
+                Button("移す…") { chooseFolder() }
+                    .disabled(!model.canRelocateVault || model.phase != .unlocked)
+            }
+            if !model.canRelocateVault {
+                Text("PM_VAULT で場所を決めているので、ここからは移せません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("iCloud Drive などのフォルダに移すと、別の Mac でも同じ保管庫を使えます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "ここに移す"
+        panel.message = "保管庫を移すフォルダを選んでください"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.moveVault(to: url)
     }
 }
 

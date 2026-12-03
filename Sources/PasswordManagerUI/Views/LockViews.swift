@@ -42,6 +42,8 @@ struct SetupView: View {
             .keyboardShortcut(.defaultAction)
             .controlSize(.large)
             .disabled(password.isEmpty || confirmation.isEmpty || model.isWorking)
+            Button("別の Mac の保管庫を開く…") { openVaultFile(model) }
+                .buttonStyle(.link)
         }
         .padding(40)
         .frame(minWidth: 560, minHeight: 480)
@@ -50,6 +52,21 @@ struct SetupView: View {
     func create() {
         Task { await model.createVault(password: password, confirmation: confirmation) }
     }
+}
+
+@MainActor
+func openVaultFile(_ model: AppModel) {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    if let type = UTType(filenameExtension: "pmvault") {
+        panel.allowedContentTypes = [type]
+    }
+    panel.prompt = "この保管庫を使う"
+    panel.message = "iCloud Drive などに移した vault.pmvault を選んでください"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    model.useVault(at: url)
 }
 
 struct LockView: View {
@@ -107,6 +124,10 @@ struct LockView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(password.isEmpty || model.isWorking)
+            }
+            if !compact && model.canRelocateVault {
+                Button("別の保管庫を開く…") { openVaultFile(model) }
+                    .buttonStyle(.link)
             }
         }
         .padding(compact ? 20 : 40)

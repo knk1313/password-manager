@@ -160,6 +160,9 @@ public struct CLI {
       pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
       pm passwd                              マスターパスワードを変える
       pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
+      pm vault                               保管庫の場所を出す
+      pm vault move フォルダ                  保管庫を別のフォルダ（iCloud Drive など）に移す
+      pm vault use ファイル                   別の Mac で移した保管庫のファイルを使う
       pm sync                                同じフォルダにある競合した版（iCloud Drive などが作る）を項目ごとにまとめる
       pm emergency-kit [--out FILE.pdf] [--force]  緊急キットを出す（.pdf なら印刷用の PDF。Mac だけ）
       pm backup                              いまの保管庫のバックアップを作る（保存のたびに1日1回は自動で作る）
@@ -168,7 +171,7 @@ public struct CLI {
       pm accept-older                        前に開いたものより古い保管庫を、自分で戻したものとして使う
       pm version
 
-    保管庫の場所: $PM_VAULT、なければ \(VaultStore.defaultURL().path)
+    保管庫の場所: $PM_VAULT、なければ pm vault move で移した場所（最初は \(VaultStore.supportDirectory().appendingPathComponent(VaultStore.fileName).path)）
     """
 
     public func run(_ args: [String]) -> Int32 {
@@ -224,6 +227,7 @@ public struct CLI {
             case "emergency-kit": try cmdEmergencyKit(rest)
             case "backup": try cmdBackup(rest)
             case "sync": try cmdSync(rest)
+            case "vault": try cmdVault(rest)
             case "backups": try cmdBackups(rest)
             case "restore": try cmdRestore(rest)
             case "accept-older": try cmdAcceptOlder(rest)
@@ -956,7 +960,7 @@ public struct CLI {
     }
 
     var envMountListURL: URL {
-        env.store.url.deletingLastPathComponent().appendingPathComponent(EnvMountList.fileName)
+        env.store.supportDirectory.appendingPathComponent(EnvMountList.fileName)
     }
 
     func cmdEnv(_ args: [String]) throws {
@@ -1264,7 +1268,7 @@ public struct CLI {
     }
 
     var pluginConfigURL: URL {
-        env.store.url.deletingLastPathComponent().appendingPathComponent(ShellPluginConfig.fileName)
+        env.store.supportDirectory.appendingPathComponent(ShellPluginConfig.fileName)
     }
 
     func readPluginConfig() throws -> ShellPluginConfig {
@@ -1460,6 +1464,40 @@ public struct CLI {
             try env.writeNewFile(out, Data(kit.text.utf8), parsed.has("force"))
         }
         env.writeErr("緊急キットを書いた: \(out)\n印刷したら、ファイルは消すか Mac とは別の安全な場所に移す\n")
+    }
+
+    func cmdVault(_ args: [String]) throws {
+        let usage = UsageError(message: "使い方: pm vault [move フォルダ | use ファイル]")
+        let store = env.store
+        switch args.first {
+        case nil:
+            env.writeOut(store.url.path + "\n")
+            if !store.canRelocate {
+                env.writeErr("PM_VAULT で決めている\n")
+            } else if !store.isAtDefaultLocation {
+                env.writeErr("pm vault move か pm vault use で決めた場所\n")
+            }
+        case "move":
+            guard args.count == 2 else { throw usage }
+            guard store.canRelocate else { throw VaultLocationError.fixedByEnvironment }
+            _ = try unlock()
+            let directory = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath, isDirectory: true)
+            let moved = try store.relocated(to: directory)
+            env.writeErr("保管庫を移した: \(moved.url.path)\n別の Mac では、同期されたこのファイルを pm vault use か、アプリの「保管庫のファイルを開く…」で指す\n")
+        case "use":
+            guard args.count == 2 else { throw usage }
+            guard store.canRelocate else { throw VaultLocationError.fixedByEnvironment }
+            let url = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath)
+            _ = try VaultLocation.check(url)
+            let previous = store.exists ? store.url.path : nil
+            let target = try store.pointing(to: url)
+            env.writeErr("これからは \(target.url.path) を使う\n")
+            if let previous, previous != target.url.path {
+                env.writeErr("前の保管庫 \(previous) は消さずに残した\n")
+            }
+        default:
+            throw usage
+        }
     }
 
     func cmdSync(_ args: [String]) throws {
