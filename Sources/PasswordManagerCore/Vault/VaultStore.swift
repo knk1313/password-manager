@@ -1,0 +1,112 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+import Foundation
+
+private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
+    #if canImport(Darwin)
+    return Darwin.write(fd, buffer, count)
+    #else
+    return Glibc.write(fd, buffer, count)
+    #endif
+}
+
+public struct VaultStore: Sendable {
+    public let url: URL
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    public static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let path = environment["PM_VAULT"], !path.isEmpty {
+            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        }
+        #if os(macOS)
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("PasswordManager", isDirectory: true).appendingPathComponent("vault.pmvault")
+        #else
+        let config = environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+        return config.appendingPathComponent("password-manager", isDirectory: true).appendingPathComponent("vault.pmvault")
+        #endif
+    }
+
+    public var backupURL: URL { url.appendingPathExtension("bak") }
+    var lockURL: URL { url.appendingPathExtension("lock") }
+    var directory: URL { url.deletingLastPathComponent() }
+
+    public var exists: Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    public func read() throws -> VaultFile {
+        guard exists else { throw VaultError.noVault(url.path) }
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        if let permissions = attributes[.posixPermissions] as? NSNumber, permissions.intValue & 0o077 != 0 {
+            throw VaultError.insecurePermissions(url.path)
+        }
+        return try VaultFile.decode(Data(contentsOf: url))
+    }
+
+    public func write(_ file: VaultFile, keepBackup: Bool = true) throws {
+        try ensureDirectory()
+        if keepBackup, exists {
+            try atomicWrite(Data(contentsOf: url), to: backupURL)
+        }
+        try atomicWrite(file.encoded(), to: url)
+    }
+
+    public func removeBackup() throws {
+        if FileManager.default.fileExists(atPath: backupURL.path) {
+            try FileManager.default.removeItem(at: backupURL)
+        }
+    }
+
+    func ensureDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    func atomicWrite(_ data: Data, to destination: URL) throws {
+        let temp = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).tmp-\(UUID().uuidString)")
+        let fd = open(temp.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        var ok = false
+        defer {
+            if !ok { unlink(temp.path) }
+        }
+        let written = data.withUnsafeBytes { buffer -> Int in
+            var offset = 0
+            while offset < buffer.count {
+                let n = posixWrite(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if n <= 0 { return -1 }
+                offset += n
+            }
+            return offset
+        }
+        let synced = fsync(fd)
+        close(fd)
+        guard written == data.count, synced == 0 else { throw POSIXError(.EIO) }
+        guard rename(temp.path, destination.path) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+        ok = true
+    }
+
+    public func withLock<T>(timeout: TimeInterval = 5, _ body: () throws -> T) throws -> T {
+        try ensureDirectory()
+        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            if Date() >= deadline { throw VaultError.locked }
+            usleep(50_000)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try body()
+    }
+}
