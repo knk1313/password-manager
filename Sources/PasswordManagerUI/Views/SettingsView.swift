@@ -19,6 +19,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(SettingsKey.clipboardSeconds) var clipboardSeconds = 90
+    @AppStorage(SettingsKey.copyCodeAfterFill) var copyCodeAfterFill = true
 
     var body: some View {
         Form {
@@ -28,6 +29,10 @@ struct GeneralSettings: View {
                 Text("3分").tag(180)
                 Text("消さない").tag(0)
             }
+            Toggle("Chrome で入力したあと、ワンタイムパスワードをコピーする", isOn: $copyCodeAfterFill)
+            Text("コードの欄が次のページにあるときに、貼り付けるだけで済みます。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("クイックアクセス") {
                 Text("⌥⌘\\").font(.body.monospaced())
             }

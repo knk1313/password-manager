@@ -25,6 +25,7 @@ public enum SettingsKey {
     public static let sshAgent = "sshAgentEnabled"
     public static let itemSort = "itemSort"
     public static let siteIcons = "siteIconsEnabled"
+    public static let copyCodeAfterFill = "copyCodeAfterFill"
 
     static let defaults: [String: Any] = [
         autoLockMinutes: 10,
@@ -36,6 +37,7 @@ public enum SettingsKey {
         sshAgent: false,
         itemSort: ItemSort.title.rawValue,
         siteIcons: true,
+        copyCodeAfterFill: true,
     ]
 }
 
@@ -1172,6 +1174,9 @@ public final class AppModel: ObservableObject {
         if request.kind == .save {
             return saveFromAgent(request, at: date)
         }
+        if request.kind == .copyCode {
+            return copyCodeForAgent(request, at: date)
+        }
         if request.kind == .passkeyCreate || request.kind == .passkeyGet {
             let site = request.url.flatMap(WebAuthn.site(of:))?.host ?? "このサイト"
             let reason = request.kind == .passkeyCreate ? "\(site) のパスキーを作って保存する" : "\(site) にパスキーでサインインする"
@@ -1196,6 +1201,20 @@ public final class AppModel: ObservableObject {
             guard phase == .unlocked else { return AgentResponse(status: .locked) }
         }
         return AgentResponse.answering(request, in: contents, at: date)
+    }
+
+    func copyCodeForAgent(_ request: AgentRequest, at date: Date) -> AgentResponse {
+        guard defaults.bool(forKey: SettingsKey.copyCodeAfterFill) else {
+            return AgentResponse(status: .error, message: "ワンタイムパスワードのコピーは設定で切ってある")
+        }
+        let answer = AgentResponse.answering(request, in: contents, at: date)
+        guard answer.status == .ok, let code = answer.credentials?.oneTimeCode,
+              let id = request.itemID.flatMap(UUID.init(uuidString:))
+        else { return answer }
+        copy(code, from: id)
+        let seconds = clipboardSeconds
+        let tail = seconds > 0 ? "（\(seconds)秒で消える）" : ""
+        return AgentResponse(status: .ok, message: "ワンタイムパスワードをコピーした\(tail)")
     }
 
     func saveFromAgent(

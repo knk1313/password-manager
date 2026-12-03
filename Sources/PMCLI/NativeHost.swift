@@ -32,7 +32,7 @@ struct BrowserMessage: Decodable {
 
 extension CLI {
     static let browserCommand = "Chrome 拡張"
-    static let browserKinds: [AgentRequest.Kind] = [.list, .fill, .save, .listForms, .fillForm, .passkeyList, .passkeyGet, .passkeyCreate]
+    static let browserKinds: [AgentRequest.Kind] = [.list, .fill, .save, .listForms, .fillForm, .passkeyList, .passkeyGet, .passkeyCreate, .copyCode]
 
     func nativeHost(origin: String) -> Int32 {
         guard let port = env.nativePort else {

@@ -1,4 +1,5 @@
 import { fillPage } from "./fill.js";
+import { copyCodeAfterFill } from "./code.js";
 
 const HOST = "com.knk1313.password_manager";
 const KINDS = new Set(["passkeyList", "passkeyGet", "passkeyCreate"]);
@@ -48,7 +49,10 @@ export async function fillActiveTab(api) {
     func: fillPage,
     args: [new URL(tab.url).origin, response.credentials],
   });
-  return result?.result?.filled?.length ? "filled" : "nofield";
+  const outcome = result?.result;
+  if (!outcome?.filled?.length) return "nofield";
+  await copyCodeAfterFill((message) => api.runtime.sendNativeMessage(HOST, message), tab.url, item.id, response.credentials, outcome);
+  return "filled";
 }
 
 export async function onFillCommand(api) {
