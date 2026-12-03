@@ -18,16 +18,32 @@ extension BiometricAuthenticator {
 }
 
 public struct SystemBiometrics: BiometricAuthenticator {
-    public init() {}
+    let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var policy: LAPolicy {
+        defaults.bool(forKey: SettingsKey.appleWatch) ? .deviceOwnerAuthenticationWithBiometricsOrWatch : .deviceOwnerAuthenticationWithBiometrics
+    }
+
+    public static var touchIDAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
+    public static var watchAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithWatch, error: nil)
+    }
 
     public var isAvailable: Bool {
-        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        LAContext().canEvaluatePolicy(policy, error: nil)
     }
 
     public func authenticate(reason: String) async throws {
         let context = LAContext()
         context.localizedFallbackTitle = ""
-        _ = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+        _ = try await context.evaluatePolicy(policy, localizedReason: reason)
     }
 
     public func authorize(reason: String) async throws {
