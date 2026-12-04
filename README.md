@@ -119,6 +119,10 @@ echo 'eval "$(pm plugin aliases)"' >> ~/.zshrc
 pm inject --in config.yml.tpl --out config.yml
 ```
 
+### AI エージェントに使わせる
+
+Claude Code や Codex の中で `pm` を動かすと、値を出すコマンドを断り、`pm run` の出力の秘密を伏せる。エージェントには参照と `pm run` だけを使わせる（[docs/agents.md](docs/agents.md)）。
+
 ### そのほか
 
 2台の Mac で同じ保管庫を使うときは、保管庫を iCloud Drive に移す（[docs/sync.md](docs/sync.md)）。

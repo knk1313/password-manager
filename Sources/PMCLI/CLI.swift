@@ -97,6 +97,15 @@ public struct CLIEnvironment {
     }
 }
 
+struct CodingAgentRefusal: Error, LocalizedError {
+    let agent: String
+    let what: String
+    var message: String {
+        "\(agent) の中なので\(what)は出さない。値はコマンドに渡す: pm run --env-file .env -- コマンド（使い方は docs/agents.md）"
+    }
+    var errorDescription: String? { message }
+}
+
 struct AgentDenied: Error, LocalizedError {
     let message: String?
     var errorDescription: String? { message ?? "Password Manager アプリで許可されなかった" }
@@ -266,6 +275,9 @@ public struct CLI {
         } catch let error as UsageError {
             env.writeErr("pm: \(error.message)\n")
             return 2
+        } catch let error as CodingAgentRefusal {
+            env.writeErr("pm: \(error.message)\n")
+            return 3
         } catch {
             env.writeErr("pm: \(error.localizedDescription)\n")
             return 1
@@ -308,9 +320,20 @@ public struct CLI {
         return (session, key)
     }
 
+    var codingAgent: String? { CodingAgent.detect(env.processEnvironment) }
+
+    func refuseForCodingAgent(_ what: String) throws {
+        guard let agent = codingAgent else { return }
+        throw CodingAgentRefusal(agent: agent, what: what)
+    }
+
+    func requestLabel(_ command: String) -> String {
+        codingAgent.map { "\($0) から \(command)" } ?? command
+    }
+
     func resolve(_ references: [SecretReference], command: String) throws -> [Result<String, Error>] {
         if let agent = env.agent,
-           let response = try? agent.send(AgentRequest(references: references.map(\.description), command: command)) {
+           let response = try? agent.send(AgentRequest(references: references.map(\.description), command: requestLabel(command))) {
             switch response.status {
             case .ok:
                 if let values = response.values, values.count == references.count {
@@ -517,10 +540,12 @@ public struct CLI {
             guard parsed.value("field") == nil, !parsed.has("copy") else {
                 throw UsageError(message: "--json は --field・--copy と一緒に使えない")
             }
+            if parsed.has("reveal") { try refuseForCodingAgent("値") }
             try cmdGetJSON(parsed.positionals[0], reveal: parsed.has("reveal"))
             return
         }
         guard !parsed.has("reveal") else { throw UsageError(message: "--reveal は --json と一緒に使う") }
+        try refuseForCodingAgent("値")
         let reference = SecretReference(item: parsed.positionals[0], field: parsed.value("field") ?? "password")
         try output(resolveOne(reference, command: "pm get"), copy: parsed.has("copy"))
     }
@@ -547,6 +572,7 @@ public struct CLI {
     func cmdRead(_ args: [String]) throws {
         let parsed = try parseArguments(args, flags: ["copy"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "read には参照を1つ渡す") }
+        try refuseForCodingAgent("値")
         let reference = try SecretReference(parsing: parsed.positionals[0])
         try output(resolveOne(reference, command: "pm read"), copy: parsed.has("copy"))
     }
@@ -961,6 +987,7 @@ public struct CLI {
         }
         let reference = parsed.positionals[0]
         let name = parsed.positionals.count == 2 ? parsed.positionals[1] : nil
+        try refuseForCodingAgent("添付ファイル")
         let file = try fetchFile(item: reference, name: name)
         if let out = parsed.value("out") {
             try env.writeNewFile(out, file.data, parsed.has("force"))
@@ -1154,6 +1181,7 @@ public struct CLI {
         let usage = "使い方: pm share 項目 --out ファイル.pmshare [--days N] [--no-files] [--force] | pm share open ファイル [--folder F]"
         let parsed = try parseArguments(args, values: ["out", "days"], flags: ["no-files", "force"])
         guard parsed.positionals.count == 1, let out = parsed.value("out") else { throw UsageError(message: usage) }
+        try refuseForCodingAgent("共有の合言葉")
         let days = try parsed.value("days").map { text -> Int in
             guard let days = Int(text), ItemShare.dayRange.contains(days) else {
                 throw UsageError(message: "--days は\(ItemShare.dayRange.lowerBound)〜\(ItemShare.dayRange.upperBound)にする")
@@ -1216,6 +1244,7 @@ public struct CLI {
         }
         let parsed = try parseArguments(args, values: ["field"], flags: ["reveal"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "使い方: pm history 項目 [--field F] [--reveal] | restore 項目 番号") }
+        if parsed.has("reveal") { try refuseForCodingAgent("前の値") }
         let (session, _) = try unlock()
         let item = try session.contents.find(parsed.positionals[0])
         let field = parsed.value("field")
@@ -1322,6 +1351,9 @@ public struct CLI {
     func cmdGenHistory(_ args: [String]) throws {
         let usage = "pm gen history [--reveal] | pm gen history 番号 | pm gen history rm 番号 | pm gen history clear"
         let parsed = try parseArguments(args, flags: ["reveal"])
+        if parsed.has("reveal") || parsed.positionals.first.flatMap({ Int($0) }) != nil {
+            try refuseForCodingAgent("作ったパスワードの履歴")
+        }
         let (session, _) = try unlock()
         let now = env.now()
         try session.modify { $0.pruneGenerated(now: now) }
@@ -1460,7 +1492,9 @@ public struct CLI {
         guard let sub = args.first else { throw UsageError(message: usage) }
         let rest = Array(args.dropFirst())
         switch sub {
-        case "mount": try cmdEnvMount(rest)
+        case "mount":
+            try refuseForCodingAgent(".env のマウント")
+            try cmdEnvMount(rest)
         case "unmount": try cmdEnvUnmount(rest)
         case "ls":
             guard let data = try? Data(contentsOf: envMountListURL) else {
@@ -1662,6 +1696,7 @@ public struct CLI {
     func cmdExport(_ args: [String]) throws {
         let parsed = try parseArguments(args, values: ["format", "out"], flags: ["force"])
         guard parsed.positionals.isEmpty else { throw UsageError(message: "使い方: pm export --format csv|json [--out FILE] [--force]") }
+        try refuseForCodingAgent("書き出し")
         guard let name = parsed.value("format"), let format = ExportFormat(rawValue: name.lowercased()) else {
             throw UsageError(message: "--format で csv か json を選ぶ")
         }
@@ -1754,7 +1789,7 @@ public struct CLI {
                 throw UsageError(message: "\(path): \(error.localizedDescription)")
             }
         }
-        return try execResolving(command, environment: environment, mask: parsed.has("mask"), label: "pm run " + command.joined(separator: " "))
+        return try execResolving(command, environment: environment, mask: parsed.has("mask") || codingAgent != nil, label: "pm run " + command.joined(separator: " "))
     }
 
     func execResolving(_ command: [String], environment base: [String: String], mask: Bool, label: String) throws -> Int32 {
@@ -1891,7 +1926,7 @@ public struct CLI {
                 environment[variable] = reference.description
             }
             environment = environment.filter { references[$0.key] != nil || !SecretReference.isReference($0.value) }
-            return try execResolving(command, environment: environment, mask: false, label: "pm plugin run " + command.joined(separator: " "))
+            return try execResolving(command, environment: environment, mask: codingAgent != nil, label: "pm plugin run " + command.joined(separator: " "))
         default:
             throw UsageError(message: usage)
         }
@@ -1911,6 +1946,7 @@ public struct CLI {
             guard !env.stdinIsTTY else { throw UsageError(message: "ひな形を --in か標準入力で渡す") }
             text = String(decoding: env.readStdin(), as: UTF8.self)
         }
+        try refuseForCodingAgent("値を入れたひな形")
         let template: Template
         do {
             template = try Template(parsing: text)
@@ -1956,6 +1992,7 @@ public struct CLI {
     func cmdSecretKey(_ args: [String]) throws {
         let parsed = try parseArguments(args)
         guard parsed.positionals.isEmpty else { throw UsageError(message: "secret-key は引数を取らない") }
+        try refuseForCodingAgent("Secret Key")
         let (_, key) = try unlock()
         env.writeOut(key.formatted + "\n")
     }
@@ -1963,6 +2000,7 @@ public struct CLI {
     func cmdEmergencyKit(_ args: [String]) throws {
         let parsed = try parseArguments(args, values: ["out"], flags: ["force"])
         guard parsed.positionals.isEmpty else { throw UsageError(message: "使い方: pm emergency-kit [--out FILE.pdf] [--force]") }
+        try refuseForCodingAgent("緊急キット")
         let out = parsed.value("out")
         if parsed.has("force") && out == nil { throw UsageError(message: "--force は --out と一緒に使う") }
         if let out, !parsed.has("force"), FileManager.default.fileExists(atPath: out) {

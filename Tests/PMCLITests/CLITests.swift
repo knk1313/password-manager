@@ -80,6 +80,11 @@ final class Harness {
 
     @discardableResult
     func run(_ args: String..., answers: [String] = [], stdin: String? = nil) -> Int32 {
+        run(arguments: args, answers: answers, stdin: stdin)
+    }
+
+    @discardableResult
+    func run(arguments args: [String], answers: [String] = [], stdin: String? = nil) -> Int32 {
         self.answers = answers
         if let stdin {
             self.stdin = stdin
@@ -490,6 +495,38 @@ final class CLITests: XCTestCase {
         agent.response = AgentResponse(status: .ok, values: [nil])
         XCTAssertEqual(h.run("read", "pm://Tokens/none"), 1)
         XCTAssertTrue(h.err.contains("pm://Tokens/none"))
+    }
+
+    func testCodingAgentGetsNoValuesButCanRun() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "AI Token", "--category", "password", answers: [pw], stdin: "dummy-ai-token"), 0, h.err)
+        h.processEnvironment["CLAUDECODE"] = "1"
+        for args in [
+            ["get", "AI Token"], ["get", "AI Token", "--json", "--reveal"], ["read", "pm://AI Token/password"],
+            ["history", "AI Token", "--reveal"], ["gen", "history", "--reveal"], ["secret-key"],
+            ["export", "--format", "json", "--out", "/tmp/x.json"], ["file", "AI Token"],
+            ["share", "AI Token", "--out", "/tmp/x.pmshare"], ["env", "mount", "/proj/.env"], ["emergency-kit"],
+        ] {
+            XCTAssertEqual(h.run(arguments: args), 3, args.joined(separator: " ") + h.err)
+        }
+        h.files["/tmp/t.tmpl"] = "TOKEN={{ pm://AI Token/password }}\n"
+        XCTAssertEqual(h.run("inject", "--in", "/tmp/t.tmpl"), 3)
+        XCTAssertTrue(h.err.contains("Claude Code の中なので値を入れたひな形は出さない"), h.err)
+        XCTAssertFalse(h.out.contains("dummy-ai-token"))
+
+        XCTAssertEqual(h.run("get", "AI Token", "--json", answers: [pw]), 0, h.err)
+        XCTAssertFalse(h.out.contains("dummy-ai-token"))
+        XCTAssertEqual(h.run("ls", answers: [pw]), 0, h.err)
+
+        h.files["/proj/.env"] = "TOKEN=pm://AI Token/password\n"
+        XCTAssertEqual(h.run("run", "--env-file", "/proj/.env", "--", "node", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.runner.environment["TOKEN"], "dummy-ai-token")
+        XCTAssertEqual(h.runner.masked, ["dummy-ai-token"])
+
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-from-app"]))
+        h.agent = agent
+        XCTAssertEqual(h.run("run", "--env-file", "/proj/.env", "--", "node"), 0, h.err)
+        XCTAssertEqual(agent.requests.last?.command, "Claude Code から pm run node")
     }
 
     func testAgentRunsWithEnvFile() throws {
