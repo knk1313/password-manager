@@ -870,6 +870,28 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertEqual(model.agentGrants.count, 2)
     }
 
+    func testStatusAnswersWithoutAskingOrLogging() async {
+        let model = await makeModel()
+        var status = AgentRequest(kind: .status, command: "Claude Code から pm doctor")
+        status.agent = "Claude Code"
+        let before = await model.handleAgentRequest(status, from: peer)
+        XCTAssertEqual(before, AgentResponse(status: .ok, message: AppModel.notGrantedStatus))
+        XCTAssertEqual(biometrics.prompts, 0)
+        XCTAssertTrue(model.agentActivity.entries.isEmpty)
+
+        var tokens = AgentRequest(references: ["pm://Tokens/TOKEN"], command: "Claude Code から pm run npm test")
+        tokens.agent = "Claude Code"
+        _ = await model.handleAgentRequest(tokens, from: peer)
+        let after = await model.handleAgentRequest(status, from: peer)
+        XCTAssertEqual(after.message, AppModel.grantedStatus)
+        XCTAssertEqual(biometrics.prompts, 1)
+        XCTAssertNil(after.values)
+
+        model.lock()
+        let locked = await model.handleAgentRequest(status, from: peer)
+        XCTAssertEqual(locked.status, .locked)
+    }
+
     func testAgentGrantsCoverOnlyTheItemsAlreadyApproved() async throws {
         let model = await makeModel()
         model.save(Item(category: .apiCredential, title: "Other", customFields: [CustomField(label: "TOKEN", value: "dummy-other-1")]))

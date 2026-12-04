@@ -21,6 +21,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case metadata
         case store
         case ask
+        case status
     }
 
     public var version: Int
@@ -89,7 +90,7 @@ extension AgentRequest {
     public var readsValues: Bool {
         switch kind ?? .resolve {
         case .resolve, .fill, .fillForm, .file, .copyCode, .passkeyGet: return true
-        case .metadata, .list, .listForms, .save, .passkeyList, .passkeyCreate, .store, .ask: return false
+        case .metadata, .list, .listForms, .save, .passkeyList, .passkeyCreate, .store, .ask, .status: return false
         }
     }
 }
@@ -233,6 +234,8 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             return AgentResponse(status: .error, message: "ログインの保存は Password Manager アプリが開いているときだけ")
         case .store, .ask:
             return AgentResponse(status: .error, message: "値の保存は Password Manager アプリが開いているときだけ")
+        case .status:
+            return AgentResponse(status: .ok)
         case .listForms:
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")

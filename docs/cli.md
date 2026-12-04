@@ -7,8 +7,9 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm ls --category C --tag T --favorite` | 種類・タグ・お気に入りで絞る。`--category` と `--tag` は重ねて書ける。`--json` で JSON で出す（値は出さない） |
 | `pm tag 項目 [--add T] [--remove T]` | タグを付ける・外す。何も付けなければいまのタグを出す |
 | `pm read pm://項目/フィールド` | 参照の値を出す |
-| `pm ref 項目 [フィールド]` | その項目の参照を `ラベル\t参照` で出す（値は出さない）。同名があればフォルダ付きか id で書く。空白などは `%20` にする |
-| `pm agent-rules [--write [ファイル]]` | AI エージェント向けのルールを出す。`--write` で AGENTS.md か CLAUDE.md に足すか最新にする（どちらもなければ AGENTS.md を作る） |
+| `pm ref 項目 [フィールド]` | その項目の参照を `ラベル\t参照` で出す（値は出さない）。空白などは `%20` にする |
+| `pm agent-rules [--write [ファイル]]` | AI エージェント向けのルールを出す。`--write` で AGENTS.md か CLAUDE.md（なければ AGENTS.md）に書く |
+| `pm doctor` | エージェントに使わせる準備（アプリ・ルール・フック・.env）を確かめる |
 | `pm get 項目 --json [--reveal]` | 項目を `pm ls --json` と同じ形に、フィールドごとのラベル・参照を足した JSON で出す。値は `--reveal` のときだけ入れる |
 | `pm add 名前 --category card\|identity` | クレジットカードか個人情報の項目を、空の欄つきで作る。値は `pm set` で入れる |
 | `pm add 名前 --category db\|server\|wifi` | データベース・サーバー・Wi-Fi の項目を作る。パスワードを聞き、ホストなどの欄は `pm set` で入れる |
