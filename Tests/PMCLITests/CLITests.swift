@@ -703,6 +703,36 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("history", "restore", "GitHub", answers: [pw]), 0)
     }
 
+    func testVersionsShowAndRestoreEarlierDetails() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "GitHub", "--username", "dummy-user", answers: [pw], stdin: "dummy-pass"), 0, h.err)
+        XCTAssertEqual(h.run("versions", "GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("以前の内容はない"), h.err)
+
+        XCTAssertEqual(h.run("set", "GitHub", "username", answers: [pw], stdin: "dummy-other"), 0, h.err)
+        XCTAssertEqual(h.run("tag", "GitHub", "--add", "work", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("versions", "GitHub", answers: [pw]), 0, h.err)
+        let lines = h.out.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 2, h.out)
+        XCTAssertTrue(lines[0].hasPrefix("1\t") && lines[0].hasSuffix("\tGitHub\tタグ"), h.out)
+        XCTAssertTrue(lines[1].hasPrefix("2\t") && lines[1].hasSuffix("\tGitHub\tユーザー名・タグ"), h.out)
+        XCTAssertFalse(h.out.contains("dummy-pass"))
+
+        XCTAssertEqual(h.run("versions", "restore", "GitHub", "2", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "GitHub", "--field", "username", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-user")
+        XCTAssertEqual(h.run("get", "GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-pass")
+        h.run("tag", "GitHub", answers: [pw])
+        XCTAssertEqual(h.out, "")
+        h.run("versions", "GitHub", answers: [pw])
+        XCTAssertEqual(h.out.split(separator: "\n").count, 3, h.out)
+
+        XCTAssertNotEqual(h.run("versions", "restore", "GitHub", "9", answers: [pw]), 0)
+        XCTAssertNotEqual(h.run("versions", "restore", "GitHub", answers: [pw]), 0)
+    }
+
     func testDuplicateCopiesValuesIntoTheSameFolder() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("folder", "create", "Work", answers: [pw]), 0, h.err)

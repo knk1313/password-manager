@@ -140,6 +140,8 @@ public struct CLI {
       pm trash [restore 項目 | empty]          最近削除した項目を出す / 元に戻す / 全部完全に消す
       pm history 項目 [--field F] [--reveal]   上書きしたパスワード・トークンなどの前の値を出す（--reveal で値も出す）
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
+      pm versions 項目                          タイトル・ユーザー名・URL・メモ・タグの以前の内容を出す
+      pm versions restore 項目 番号            以前の内容に戻す（値はそのまま、いまの内容も残す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
       pm autofill 項目 [anywhere|host|never]   Chrome で入力する範囲を出す・変える（サイト全体・そのホストだけ・入力しない）
       pm watchtower [--ignored | --score]      弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す（--score で 1000点満点のスコア）
@@ -217,6 +219,7 @@ public struct CLI {
             case "rm": try cmdRemove(rest)
             case "trash": try cmdTrash(rest)
             case "history": try cmdHistory(rest)
+            case "versions": try cmdVersions(rest)
             case "duplicate", "dup": try cmdDuplicate(rest)
             case "share": try cmdShare(rest)
             case "link": try cmdLink(rest)
@@ -1156,6 +1159,41 @@ public struct CLI {
             shown += 1
         }
         if shown == 0 { env.writeErr("\(item.title) に前の値はない\n") }
+    }
+
+    func cmdVersions(_ args: [String]) throws {
+        if args.first == "restore" {
+            let rest = Array(args.dropFirst())
+            guard rest.count == 2, let number = Int(rest[1]) else { throw UsageError(message: "使い方: pm versions restore 項目 番号") }
+            let (session, _) = try unlock()
+            var restored: ItemVersion?
+            try session.modify { contents in
+                let item = try contents.find(rest[0])
+                guard number >= 1, number <= item.versions.count else {
+                    throw UsageError(message: "\(item.title) の以前の内容は\(item.versions.count)件。番号は pm versions \(rest[0]) で確かめる")
+                }
+                let version = item.versions[number - 1]
+                try contents.update(item.restoring(version), at: env.now())
+                restored = version
+            }
+            if let restored {
+                env.writeErr("\(restored.title) を \(CLI.historyDate(restored.replacedAt)) までの内容に戻した（パスワードなどの値はそのまま）\n")
+            }
+            return
+        }
+        let parsed = try parseArguments(args, values: [], flags: [])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "使い方: pm versions 項目 | restore 項目 番号") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(parsed.positionals[0])
+        if item.versions.isEmpty {
+            env.writeErr("\(item.title) に以前の内容はない\n")
+            return
+        }
+        for (offset, version) in item.versions.enumerated() {
+            let changed = version.changes(comparedWith: item)
+            let summary = changed.isEmpty ? "いまと同じ" : changed.joined(separator: "・")
+            env.writeOut("\(offset + 1)\t\(CLI.historyDate(version.replacedAt))\t\(version.title)\t\(summary)\n")
+        }
     }
 
     static func historyDate(_ date: Date) -> String {

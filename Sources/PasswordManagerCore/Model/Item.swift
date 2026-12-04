@@ -120,6 +120,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var deletedAt: Date?
     public var folderID: UUID?
     public var fieldHistory: [FieldHistoryEntry]
+    public var versions: [ItemVersion]
     public var relatedIDs: [UUID]
     public var watchtowerIgnored: [WatchtowerIssue]
     public var autofill: AutofillBehavior
@@ -152,7 +153,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         fieldHistory: [FieldHistoryEntry] = [],
         relatedIDs: [UUID] = [],
         watchtowerIgnored: [WatchtowerIssue] = [],
-        autofill: AutofillBehavior = .anywhere
+        autofill: AutofillBehavior = .anywhere,
+        versions: [ItemVersion] = []
     ) {
         self.id = id
         self.category = category
@@ -180,6 +182,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.relatedIDs = relatedIDs
         self.watchtowerIgnored = watchtowerIgnored
         self.autofill = autofill
+        self.versions = versions
     }
 
     public init(from decoder: Decoder) throws {
@@ -212,6 +215,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         watchtowerIgnored = ignored.compactMap(WatchtowerIssue.init(rawValue:))
         let behavior = try container.decodeIfPresent(String.self, forKey: .autofill) ?? ""
         autofill = AutofillBehavior(rawValue: behavior) ?? .anywhere
+        versions = try container.decodeIfPresent([ItemVersion].self, forKey: .versions) ?? []
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -261,6 +265,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     }
 
     public mutating func applyEdit(from edited: Item, at date: Date) {
+        let before = ItemVersion(of: self, replacedAt: date)
         if edited.password != password {
             if !password.isEmpty {
                 passwordHistory.insert(PasswordHistoryEntry(value: password, replacedAt: date), at: 0)
@@ -294,6 +299,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         if category == .identityDocument, let expiry = Expiry.parse(templateValue(ItemTemplate.documentExpiry)) {
             expiresAt = expiry
         }
+        recordVersion(before)
         updatedAt = date
     }
 }
