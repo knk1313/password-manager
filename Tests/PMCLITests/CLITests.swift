@@ -40,6 +40,14 @@ final class FakeAgent: AgentConnecting {
     }
 }
 
+final class FakePort: NativeMessagePort {
+    var incoming: [Data]
+    var outgoing: [Data] = []
+    init(_ incoming: [Data]) { self.incoming = incoming }
+    func readMessage() -> Data? { incoming.isEmpty ? nil : incoming.removeFirst() }
+    func writeMessage(_ data: Data) { outgoing.append(data) }
+}
+
 final class Harness {
     let directory: URL
     let store: VaultStore
@@ -54,6 +62,7 @@ final class Harness {
     var files: [String: String] = [:]
     var processEnvironment: [String: String] = ["PATH": "/usr/bin"]
     var agent: AgentConnecting? = nil
+    var nativePort: NativeMessagePort? = nil
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-cli-\(UUID().uuidString)")
@@ -96,6 +105,7 @@ final class Harness {
                 return text
             },
             agent: agent,
+            nativePort: nativePort,
             version: "test"
         )
         return CLI(environment: environment).run(args)
@@ -287,6 +297,40 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("read", "pm://Tokens/T", answers: [pw]), 1)
         XCTAssertTrue(h.err.contains("許可されなかった"))
         XCTAssertEqual(h.answers, [pw])
+    }
+
+    func testNativeHostForwardsBrowserRequestsToTheApp() throws {
+        let h = try Harness()
+        let agent = FakeAgent(AgentResponse(status: .ok, items: []))
+        h.agent = agent
+        let port = FakePort([
+            Data(#"{"kind":"list","url":"https://example.com/login"}"#.utf8),
+            Data(#"{"kind":"resolve"}"#.utf8),
+            Data("not json".utf8),
+            Data(repeating: 0x20, count: NativeMessaging.maxIncomingBytes + 1),
+        ])
+        h.nativePort = port
+        XCTAssertEqual(h.run("chrome-extension://jeglfkeklchemchhlahikbboeepknefa/"), 0)
+        XCTAssertEqual(agent.requests, [AgentRequest(kind: .list, command: "Chrome 拡張", url: "https://example.com/login")])
+        let statuses = try port.outgoing.map { try JSONDecoder().decode(AgentResponse.self, from: $0).status }
+        XCTAssertEqual(statuses, [.ok, .error, .error, .error])
+    }
+
+    func testNativeHostAnswersLockedWithoutTheApp() throws {
+        let h = try Harness()
+        let port = FakePort([Data(#"{"kind":"list","url":"https://example.com/"}"#.utf8)])
+        h.nativePort = port
+        XCTAssertEqual(h.run("chrome-extension://jeglfkeklchemchhlahikbboeepknefa/"), 0)
+        let response = try JSONDecoder().decode(AgentResponse.self, from: XCTUnwrap(port.outgoing.first))
+        XCTAssertEqual(response.status, .locked)
+        XCTAssertNotNil(response.message)
+    }
+
+    func testNativeMessagingFraming() {
+        let framed = NativeMessaging.frame(Data("{}".utf8))
+        XCTAssertEqual(Array(framed.prefix(4)), [2, 0, 0, 0])
+        XCTAssertEqual(NativeMessaging.length(of: Data([0x10, 0x01, 0, 0])), 272)
+        XCTAssertNil(NativeMessaging.length(of: Data([1, 2])))
     }
 
     func testRunWithoutReferencesDoesNotUnlock() throws {

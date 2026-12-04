@@ -20,6 +20,11 @@ jobs:
       - run: swift --version
       - run: swift build
       - run: swift test
+      - run: node --test extensions/chrome/fill.test.mjs
+      - run: |
+          d="$(mktemp -d)" && touch "$d/pm" && chmod +x "$d/pm"
+          PM_CHROME_HOST_DIR="$d/hosts" scripts/install-chrome-host.sh "$d/pm"
+          python3 -m json.tool "$d/hosts/com.knk1313.password_manager.json"
 
   macos:
     runs-on: macos-15

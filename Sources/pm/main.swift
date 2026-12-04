@@ -157,6 +157,19 @@ clipboard = PasteboardWriter()
 clipboard = nil
 #endif
 
+struct StandardNativePort: NativeMessagePort {
+    func readMessage() -> Data? {
+        let header = FileHandle.standardInput.readData(ofLength: 4)
+        guard let length = NativeMessaging.length(of: header), length <= NativeMessaging.maxIncomingBytes else { return nil }
+        let body = FileHandle.standardInput.readData(ofLength: length)
+        return body.count == length ? body : nil
+    }
+
+    func writeMessage(_ data: Data) {
+        FileHandle.standardOutput.write(NativeMessaging.frame(data))
+    }
+}
+
 let store = VaultStore(url: VaultStore.defaultURL(environment: processEnvironment))
 let agent: AgentConnecting? = processEnvironment["PM_NO_AGENT"] == "1"
     ? nil
@@ -175,6 +188,7 @@ let environment = CLIEnvironment(
     runner: SystemRunner(),
     clipboard: clipboard,
     agent: agent,
+    nativePort: StandardNativePort(),
     version: version
 )
 

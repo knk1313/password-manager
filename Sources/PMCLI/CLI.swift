@@ -33,6 +33,7 @@ public struct CLIEnvironment {
     public var minimumIterations: Int
     public var readFile: (String) throws -> String
     public var agent: AgentConnecting?
+    public var nativePort: NativeMessagePort?
     public var version: String
 
     public init(
@@ -52,6 +53,7 @@ public struct CLIEnvironment {
         minimumIterations: Int = KDFParameters.minimumIterations,
         readFile: @escaping (String) throws -> String = { try String(contentsOfFile: $0, encoding: .utf8) },
         agent: AgentConnecting? = nil,
+        nativePort: NativeMessagePort? = nil,
         version: String
     ) {
         self.readStdin = readStdin
@@ -70,6 +72,7 @@ public struct CLIEnvironment {
         self.minimumIterations = minimumIterations
         self.readFile = readFile
         self.agent = agent
+        self.nativePort = nativePort
         self.version = version
     }
 }
@@ -119,6 +122,9 @@ public struct CLI {
         guard let command = args.first else {
             env.writeErr(CLI.help + "\n")
             return 2
+        }
+        if command.hasPrefix("chrome-extension://") {
+            return nativeHost(origin: command)
         }
         let rest = Array(args.dropFirst())
         do {
