@@ -107,7 +107,7 @@ extension VaultContents {
         folders[index].autofill = autofill
     }
 
-    public mutating func deleteFolder(_ id: UUID) throws {
+    public mutating func deleteFolder(_ id: UUID, at date: Date = Date()) throws {
         guard let index = folders.firstIndex(where: { $0.id == id }) else { throw FolderError.notFound(id.uuidString) }
         let remaining = items.filter { $0.folderID == id && !$0.isDeleted }.count
         guard remaining == 0 else { throw FolderError.notEmpty(folders[index].name, remaining) }
@@ -115,6 +115,7 @@ extension VaultContents {
             items[position].folderID = nil
         }
         folders.remove(at: index)
+        recordRemoval([id], at: date)
     }
 
     public mutating func moveItem(_ id: UUID, toFolder folderID: UUID?, at date: Date = Date()) throws {

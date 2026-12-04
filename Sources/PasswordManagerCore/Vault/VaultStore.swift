@@ -105,6 +105,26 @@ public struct VaultStore: Sendable {
         }
     }
 
+    public var mergedDirectory: URL { snapshotsDirectory.appendingPathComponent("merged", isDirectory: true) }
+
+    public func conflictCopies() -> [URL] {
+        let ext = url.pathExtension
+        guard !ext.isEmpty else { return [] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names
+            .filter { $0 != url.lastPathComponent && !$0.hasPrefix(".") && ($0 as NSString).pathExtension == ext }
+            .sorted()
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    func setAside(_ copy: URL, at date: Date) throws {
+        try FileManager.default.createDirectory(at: mergedDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let stamp = Int(date.timeIntervalSince1970)
+        let destination = mergedDirectory.appendingPathComponent("\(stamp)-\(UUID().uuidString.prefix(8))-\(copy.lastPathComponent)")
+        try FileManager.default.moveItem(at: copy, to: destination)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    }
+
     func ensureDirectory() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }

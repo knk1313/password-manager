@@ -717,6 +717,30 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("add", "Dummy X", "--category", "passport", answers: [pw]), 2)
     }
 
+    func testSyncMergesAConflictCopy() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Base", "--category", "password", answers: [pw], stdin: "dummy-base\n")
+        let base = try Data(contentsOf: h.store.url)
+        h.run("add", "Dummy Here", "--category", "password", answers: [pw], stdin: "dummy-here\n")
+        let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))
+        let copyURL = h.directory.appendingPathComponent("vault (conflicted copy).pmvault")
+        try base.write(to: copyURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copyURL.path)
+        let other = try VaultSession.unlock(store: VaultStore(url: copyURL), password: pw, secretKey: key, minimumIterations: 1)
+        try other.modify { $0.add(Item(category: .password, title: "Dummy There", password: "dummy-there")) }
+
+        XCTAssertEqual(h.run("ls", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("pm sync"), h.err)
+        XCTAssertFalse(h.out.contains("Dummy There"))
+        XCTAssertEqual(h.run("sync", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("1 個まとめた"), h.err)
+        h.run("ls", answers: [pw])
+        XCTAssertTrue(h.out.contains("Dummy There"), h.out)
+        XCTAssertFalse(h.err.contains("pm sync"))
+        h.run("sync", answers: [pw])
+        XCTAssertTrue(h.err.contains("まとめる版はなかった"), h.err)
+    }
+
     func testEmergencyKitWritesTheSecretKey() throws {
         let h = try initialized()
         let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))

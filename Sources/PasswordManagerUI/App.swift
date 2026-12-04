@@ -66,6 +66,14 @@ struct RootView: View {
         } message: {
             Text(model.exportMessage ?? "")
         }
+        .alert("別の Mac の変更をまとめました", isPresented: Binding(
+            get: { model.syncMessage != nil },
+            set: { if !$0 { model.syncMessage = nil } }
+        )) {
+            Button("OK") { model.syncMessage = nil }
+        } message: {
+            Text(model.syncMessage ?? "")
+        }
         .sheet(isPresented: $model.showingExport) {
             ExportView()
                 .environmentObject(model)

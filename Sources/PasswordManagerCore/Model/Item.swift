@@ -294,12 +294,14 @@ public struct VaultContents: Codable, Equatable, Sendable {
     public var revision: Int
     public var envMounts: [EnvMount]
     public var folders: [Folder]
+    public var removed: [Tombstone]
 
-    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = [], folders: [Folder] = []) {
+    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = [], folders: [Folder] = [], removed: [Tombstone] = []) {
         self.items = items
         self.revision = revision
         self.envMounts = envMounts
         self.folders = folders
+        self.removed = removed
     }
 
     public init(from decoder: Decoder) throws {
@@ -308,6 +310,7 @@ public struct VaultContents: Codable, Equatable, Sendable {
         revision = try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
         envMounts = try container.decodeIfPresent([EnvMount].self, forKey: .envMounts) ?? []
         folders = try container.decodeIfPresent([Folder].self, forKey: .folders) ?? []
+        removed = try container.decodeIfPresent([Tombstone].self, forKey: .removed) ?? []
     }
 
     public static let trashRetention: TimeInterval = 30 * 24 * 60 * 60
@@ -390,11 +393,12 @@ public struct VaultContents: Codable, Equatable, Sendable {
         items[index].updatedAt = date
     }
 
-    public mutating func deletePermanently(_ id: UUID) throws {
+    public mutating func deletePermanently(_ id: UUID, at date: Date = Date()) throws {
         guard let index = items.firstIndex(where: { $0.id == id }) else {
             throw VaultError.itemNotFound(id.uuidString)
         }
         items.remove(at: index)
+        recordRemoval([id], at: date)
     }
 
     public mutating func moveToTrash(_ id: UUID, at date: Date = Date()) throws {
@@ -416,10 +420,11 @@ public struct VaultContents: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func emptyTrash() -> Int {
-        let before = items.count
+    public mutating func emptyTrash(at date: Date = Date()) -> Int {
+        let gone = items.filter(\.isDeleted).map(\.id)
         items.removeAll(where: \.isDeleted)
-        return before - items.count
+        recordRemoval(gone, at: date)
+        return gone.count
     }
 
     public func expiredTrash(at date: Date) -> [Item] {
@@ -430,6 +435,7 @@ public struct VaultContents: Codable, Equatable, Sendable {
     public mutating func purgeTrash(at date: Date) -> Int {
         let expired = Set(expiredTrash(at: date).map(\.id))
         items.removeAll { expired.contains($0.id) }
+        recordRemoval(Array(expired), at: date)
         return expired.count
     }
 
