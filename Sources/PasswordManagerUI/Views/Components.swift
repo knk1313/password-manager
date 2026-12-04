@@ -97,7 +97,7 @@ struct FieldRow: View {
                 .help("ブラウザで開く")
             }
             Button {
-                model.copy(value)
+                copyValue()
             } label: {
                 Image(systemName: "doc.on.doc")
             }
@@ -106,10 +106,18 @@ struct FieldRow: View {
         .buttonStyle(.borderless)
         .padding(.vertical, 4)
         .contextMenu {
-            Button("コピー") { model.copy(value) }
+            Button("コピー") { copyValue() }
             if concealed || monospaced {
                 Button("大きく表示") { model.showLargeType(label, value) }
             }
+        }
+    }
+
+    func copyValue() {
+        if let id = model.selectedItemID {
+            model.copy(value, from: id)
+        } else {
+            model.copy(value)
         }
     }
 }

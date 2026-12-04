@@ -23,6 +23,7 @@ public enum SettingsKey {
     public static let quickUnlockHours = "quickUnlockHours"
     public static let cliIntegration = "cliIntegrationEnabled"
     public static let sshAgent = "sshAgentEnabled"
+    public static let itemSort = "itemSort"
 
     static let defaults: [String: Any] = [
         autoLockMinutes: 10,
@@ -32,6 +33,7 @@ public enum SettingsKey {
         quickUnlockHours: 12,
         cliIntegration: false,
         sshAgent: false,
+        itemSort: ItemSort.title.rawValue,
     ]
 }
 
@@ -95,6 +97,10 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var sshAgentProblem: String?
     @Published public private(set) var olderVaultMessage: String?
     @Published public private(set) var snapshots: [VaultSnapshot] = []
+    @Published public private(set) var usage = UsageLog()
+    @Published public var itemSort: ItemSort = .title {
+        didSet { defaults.set(itemSort.rawValue, forKey: SettingsKey.itemSort) }
+    }
 
     public enum BreachCheckState: Equatable {
         case notRun
@@ -156,6 +162,7 @@ public final class AppModel: ObservableObject {
         self.fetchTwoFactorList = fetchTwoFactorList
         self.scanQRCodes = scanQRCodes
         self.fetchBreachList = fetchBreachList
+        self.itemSort = ItemSort(rawValue: defaults.string(forKey: SettingsKey.itemSort) ?? "") ?? .title
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
     }
@@ -355,6 +362,8 @@ public final class AppModel: ObservableObject {
         needsSecretKey = false
         if twoFactorDirectory == nil { loadCachedTwoFactor() }
         if breachedSites == nil { loadCachedBreaches() }
+        usage = UsageLog.load(from: usageURL, vaultID: session.vaultID)
+        usage.keepOnly(Set(contents.items.map(\.id)))
         if touchIDEnabled && biometrics.isAvailable {
             quickUnlockKey = session.vaultKeyData
             let hours = max(1, defaults.integer(forKey: SettingsKey.quickUnlockHours))
@@ -363,10 +372,27 @@ public final class AppModel: ObservableObject {
         phase = .unlocked
     }
 
+    public var usageURL: URL {
+        store.supportDirectory.appendingPathComponent("usage.json")
+    }
+
+    public func markUsed(_ id: UUID) {
+        guard let session else { return }
+        if usage.vaultID != session.vaultID { usage = UsageLog(vaultID: session.vaultID) }
+        usage.record(id, at: now())
+        if let data = try? usage.encoded() { try? AppModel.writePrivate(data, to: usageURL) }
+    }
+
+    public func copy(_ value: String, from id: UUID) {
+        copy(value)
+        markUsed(id)
+    }
+
     public func lock() {
         guard phase == .unlocked else { return }
         session = nil
         contents = VaultContents()
+        usage = UsageLog()
         selectedItemID = nil
         searchText = ""
         compromisedPasswords = []
@@ -696,18 +722,11 @@ public final class AppModel: ObservableObject {
             let report = watchtower
             base = contents.activeItems.filter { !report.issues(for: $0.id).isEmpty }
         }
-        return base.filter { $0.matches(searchText) }.sorted {
-            $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
+        return usage.sorted(base.filter { $0.matches(searchText) }, by: itemSort)
     }
 
     public func quickAccessItems(query: String) -> [Item] {
-        contents.activeItems
-            .filter { $0.matches(query) }
-            .sorted {
-                if $0.favorite != $1.favorite { return $0.favorite }
-                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-            }
+        usage.quickAccess(contents.activeItems.filter { $0.matches(query) }, query: query)
     }
 
     public var selectedItem: Item? {

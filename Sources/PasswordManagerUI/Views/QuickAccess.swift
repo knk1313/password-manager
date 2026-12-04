@@ -61,6 +61,7 @@ final class QuickAccessController {
             AutoType.askForTrust()
             return "システム設定の「アクセシビリティ」で Password Manager を許可してから、もう一度押してください"
         }
+        model.markUsed(item.id)
         close()
         NSApp.hide(nil)
         _ = target.activate()
@@ -222,7 +223,7 @@ struct QuickAccessView: View {
             copiedMessage = "\(label)がありません"
             return
         }
-        model.copy(value)
+        model.copy(value, from: item.id)
         finish("\(item.title) の\(label)をコピーした")
     }
 
@@ -231,7 +232,7 @@ struct QuickAccessView: View {
             copiedMessage = "ワンタイムパスワードがありません"
             return
         }
-        model.copy(totp.code(at: Date()))
+        model.copy(totp.code(at: Date()), from: item.id)
         finish("\(item.title) のワンタイムパスワードをコピーした")
     }
 

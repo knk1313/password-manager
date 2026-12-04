@@ -381,6 +381,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.breachedSites)
     }
 
+    func testRecentlyUsedItemsComeFirstAndSurviveLocking() async throws {
+        let model = await makeUnlockedModel()
+        let alpha = Item(category: .password, title: "Alpha", password: "dummy-alpha")
+        let bravo = Item(category: .password, title: "Bravo", password: "dummy-bravo")
+        model.save(alpha)
+        model.save(bravo)
+        XCTAssertEqual(model.quickAccessItems(query: "").map(\.title), ["Alpha", "Bravo"])
+
+        model.copy("dummy-bravo", from: bravo.id)
+        XCTAssertEqual(model.quickAccessItems(query: "").map(\.title), ["Bravo", "Alpha"])
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Alpha", "Bravo"])
+        model.itemSort = .recentlyUsed
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Bravo", "Alpha"])
+        XCTAssertEqual(defaults.string(forKey: SettingsKey.itemSort), "recentlyUsed")
+        let permissions = try FileManager.default.attributesOfItem(atPath: model.usageURL.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertFalse(try String(contentsOf: model.usageURL, encoding: .utf8).contains("Bravo"))
+
+        model.lock()
+        XCTAssertTrue(model.usage.lastUsed.isEmpty)
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertEqual(model.quickAccessItems(query: "").map(\.title), ["Bravo", "Alpha"])
+        XCTAssertEqual(makeModel().itemSort, .recentlyUsed)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))

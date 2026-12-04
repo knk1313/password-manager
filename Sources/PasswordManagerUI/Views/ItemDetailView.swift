@@ -103,7 +103,7 @@ struct ItemDetailView: View {
                     .help("公開鍵をコピー（⇧⌘C）")
                 } else if !item.password.isEmpty && item.category != .sshKey {
                     Button {
-                        model.copy(item.password)
+                        model.copy(item.password, from: item.id)
                     } label: {
                         Label("パスワードをコピー", systemImage: "key")
                     }
@@ -112,7 +112,7 @@ struct ItemDetailView: View {
                 }
                 if let totp = TOTPConfiguration(parsing: item.totp) {
                     Button {
-                        model.copy(totp.code(at: Date()))
+                        model.copy(totp.code(at: Date()), from: item.id)
                     } label: {
                         Label("ワンタイムパスワードをコピー", systemImage: "clock")
                     }
