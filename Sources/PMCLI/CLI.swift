@@ -128,6 +128,8 @@ public struct CLI {
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
       pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
+      pm link 項目 [つなぐ項目]                 関連する項目を出す / 2つの項目をつなぐ（サーバーと SSH キーなど）
+      pm unlink 項目 つないだ項目               つながりを外す
       pm duplicate 項目 [--title T]            項目を同じフォルダに複製する（既定のタイトルは「項目 のコピー」。パスキーと履歴は写さない）
       pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]
                                              フォルダを作る・変える・消す（autofill off で Chrome に出さない）
@@ -194,6 +196,8 @@ public struct CLI {
             case "trash": try cmdTrash(rest)
             case "history": try cmdHistory(rest)
             case "duplicate", "dup": try cmdDuplicate(rest)
+            case "link": try cmdLink(rest)
+            case "unlink": try cmdUnlink(rest)
             case "mv": try cmdMove(rest)
             case "folder": try cmdFolder(rest)
             case "attach": try cmdAttach(rest)
@@ -740,6 +744,36 @@ public struct CLI {
         default:
             throw UsageError(message: "pm trash [restore 項目 | empty]")
         }
+    }
+
+    func cmdLink(_ args: [String]) throws {
+        guard (1...2).contains(args.count) else { throw UsageError(message: "使い方: pm link 項目 [つなぐ項目]") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(args[0])
+        if args.count == 1 {
+            for other in session.contents.relatedItems(of: item.id) {
+                env.writeOut("\(other.title)\t\(other.category.rawValue)\t\(other.id.uuidString.lowercased())\n")
+            }
+            return
+        }
+        let other = try session.contents.find(args[1])
+        let date = env.now()
+        try session.modify { try $0.link(item.id, other.id, at: date) }
+        env.writeErr("\(item.title) と \(other.title) をつないだ\n")
+    }
+
+    func cmdUnlink(_ args: [String]) throws {
+        guard args.count == 2 else { throw UsageError(message: "使い方: pm unlink 項目 つないだ項目") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(args[0])
+        guard let other = session.contents.relatedItems(of: item.id).first(where: {
+            $0.id.uuidString.caseInsensitiveCompare(args[1]) == .orderedSame || $0.title.caseInsensitiveCompare(args[1]) == .orderedSame
+        }) else {
+            throw UsageError(message: "\(item.title) は \(args[1]) とつながっていない")
+        }
+        let date = env.now()
+        try session.modify { try $0.unlink(item.id, other.id, at: date) }
+        env.writeErr("\(item.title) と \(other.title) のつながりを外した\n")
     }
 
     func cmdDuplicate(_ args: [String]) throws {

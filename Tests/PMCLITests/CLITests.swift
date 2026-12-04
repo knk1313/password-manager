@@ -717,6 +717,20 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("add", "Dummy X", "--category", "passport", answers: [pw]), 2)
     }
 
+    func testLinkShowsAndRemovesRelatedItems() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Server", "--category", "server", answers: [pw], stdin: "dummy-server-pass")
+        h.run("add", "Dummy Key", "--category", "ssh", "--generate", answers: [pw])
+        XCTAssertEqual(h.run("link", "Dummy Server", "Dummy Key", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("link", "Dummy Key", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("Dummy Server\tserver\t"), h.out)
+        XCTAssertNotEqual(h.run("link", "Dummy Key", "Dummy Key", answers: [pw]), 0)
+        XCTAssertNotEqual(h.run("unlink", "Dummy Key", "Nothing", answers: [pw]), 0)
+        XCTAssertEqual(h.run("unlink", "Dummy Key", "dummy server", answers: [pw]), 0, h.err)
+        h.run("link", "Dummy Server", answers: [pw])
+        XCTAssertEqual(h.out, "")
+    }
+
     func testPasswd() throws {
         let h = try initialized()
         let newPassword = "dummy-violet-lamp-77"

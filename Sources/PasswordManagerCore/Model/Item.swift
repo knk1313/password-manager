@@ -120,6 +120,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var deletedAt: Date?
     public var folderID: UUID?
     public var fieldHistory: [FieldHistoryEntry]
+    public var relatedIDs: [UUID]
 
     public static let maxHistory = 20
 
@@ -146,7 +147,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         passkey: Passkey? = nil,
         deletedAt: Date? = nil,
         folderID: UUID? = nil,
-        fieldHistory: [FieldHistoryEntry] = []
+        fieldHistory: [FieldHistoryEntry] = [],
+        relatedIDs: [UUID] = []
     ) {
         self.id = id
         self.category = category
@@ -171,6 +173,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.deletedAt = deletedAt
         self.folderID = folderID
         self.fieldHistory = fieldHistory
+        self.relatedIDs = relatedIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -198,6 +201,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
         folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
         fieldHistory = try container.decodeIfPresent([FieldHistoryEntry].self, forKey: .fieldHistory) ?? []
+        relatedIDs = try container.decodeIfPresent([UUID].self, forKey: .relatedIDs) ?? []
     }
 
     public var isArchived: Bool { archivedAt != nil }

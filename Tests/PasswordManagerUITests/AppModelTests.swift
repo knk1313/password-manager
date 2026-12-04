@@ -564,6 +564,26 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertNil(model.largeType)
     }
 
+    func testOpenRelatedItemSwitchesSidebarWhenHidden() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        model.save(Item(category: .server, title: "Dummy Server"))
+        let server = try XCTUnwrap(model.contents.items.first { $0.title == "Dummy Server" })
+        model.link(server.id, tokens.id)
+        XCTAssertEqual(model.contents.relatedItems(of: tokens.id).map(\.id), [server.id])
+
+        model.setArchived(tokens.id, true)
+        model.sidebar = .category(.server)
+        model.open(tokens.id)
+        XCTAssertEqual(model.sidebar, .archive)
+        XCTAssertEqual(model.selectedItemID, tokens.id)
+        model.open(server.id)
+        XCTAssertEqual(model.sidebar, .all)
+
+        model.unlink(tokens.id, server.id)
+        XCTAssertTrue(model.contents.relatedItems(of: server.id).isEmpty)
+    }
+
     func testTrashRestoresAndPurgesAfterThirtyDays() async throws {
         let model = await makeModel()
         let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
