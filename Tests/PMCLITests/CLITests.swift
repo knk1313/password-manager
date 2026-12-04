@@ -6,6 +6,10 @@ final class RecordingRunner: ProcessRunner {
     var command: [String] = []
     var environment: [String: String] = [:]
     var masked: [String]? = nil
+    var directory: String? = nil
+    var timeout: TimeInterval? = nil
+    var captureOutput = ""
+    var captureExitCode: Int32 = 0
 
     func exec(_ command: [String], environment: [String: String]) throws -> Int32 {
         self.command = command
@@ -18,6 +22,14 @@ final class RecordingRunner: ProcessRunner {
         self.environment = environment
         self.masked = secrets
         return 0
+    }
+
+    func capture(_ command: [String], environment: [String: String], directory: String?, timeout: TimeInterval) throws -> CapturedOutput {
+        self.command = command
+        self.environment = environment
+        self.directory = directory
+        self.timeout = timeout
+        return CapturedOutput(exitCode: captureExitCode, output: Data(captureOutput.utf8))
     }
 }
 
@@ -56,6 +68,7 @@ final class Harness {
     let clipboard = RecordingClipboard()
     var answers: [String] = []
     var stdin = ""
+    var stdinLines: [String] = []
     var stdinIsTTY = true
     var stdoutIsTTY = false
     var out = ""
@@ -88,9 +101,11 @@ final class Harness {
         self.answers = answers
         if let stdin {
             self.stdin = stdin
+            stdinLines = stdin.components(separatedBy: "\n")
             stdinIsTTY = false
         } else {
             stdinIsTTY = true
+            stdinLines = []
         }
         out = ""
         err = ""
@@ -125,6 +140,7 @@ final class Harness {
             writeOutData: { self.outData += $0 },
             agent: agent,
             nativePort: nativePort,
+            readLine: { self.stdinLines.isEmpty ? nil : self.stdinLines.removeFirst() },
             version: "test"
         )
         return CLI(environment: environment).run(args)

@@ -47,6 +47,7 @@ enum Completion {
         ("import-1pux", "1Password の 1PUX を取り込む"),
         ("import-json", "JSON の書き出しを取り込む"),
         ("run", "参照を解決してコマンドを実行する"),
+        ("mcp", "AI エージェント向けの MCP サーバーを標準入出力で動かす"),
         ("plugin", "CLI に保管庫のトークンを渡す"),
         ("inject", "ひな形の参照を値に置き換える"),
         ("passwd", "マスターパスワードを変える"),

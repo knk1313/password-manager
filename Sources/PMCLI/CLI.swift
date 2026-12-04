@@ -4,6 +4,21 @@ import PasswordManagerCore
 public protocol ProcessRunner {
     func exec(_ command: [String], environment: [String: String]) throws -> Int32
     func runMasked(_ command: [String], environment: [String: String], secrets: [String]) throws -> Int32
+    func capture(_ command: [String], environment: [String: String], directory: String?, timeout: TimeInterval) throws -> CapturedOutput
+}
+
+public struct CapturedOutput {
+    public static let limit = 4 * 1024 * 1024
+
+    public var exitCode: Int32
+    public var output: Data
+    public var timedOut: Bool
+
+    public init(exitCode: Int32, output: Data, timedOut: Bool = false) {
+        self.exitCode = exitCode
+        self.output = output
+        self.timedOut = timedOut
+    }
 }
 
 public protocol ClipboardWriter {
@@ -18,6 +33,7 @@ extension AgentClient: AgentConnecting {}
 
 public struct CLIEnvironment {
     public var readStdin: () -> Data
+    public var readLine: () -> String?
     public var writeOut: (String) -> Void
     public var writeErr: (String) -> Void
     public var stdinIsTTY: Bool
@@ -60,9 +76,11 @@ public struct CLIEnvironment {
         writeOutData: @escaping (Data) -> Void = { FileHandle.standardOutput.write($0) },
         agent: AgentConnecting? = nil,
         nativePort: NativeMessagePort? = nil,
+        readLine: @escaping () -> String? = { Swift.readLine(strippingNewline: true) },
         version: String
     ) {
         self.readStdin = readStdin
+        self.readLine = readLine
         self.writeOut = writeOut
         self.writeErr = writeErr
         self.stdinIsTTY = stdinIsTTY
@@ -183,6 +201,7 @@ public struct CLI {
       pm import-json FILE [--dry-run]         pm export --format json で書いたファイルを取り込む
       pm run [--env-file F]... [--mask] -- CMD [ARGS...]
                                              pm:// の参照を解決して CMD を実行する
+      pm mcp                                 AI エージェント向けの MCP サーバー（list_items・run_command・env_status。値は渡さない。docs/agents.md）
       pm plugin list|init|clear|aliases|run  gh・aws などの CLI に保管庫のトークンを渡す（docs/plugins.md）
       pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
       pm passwd                              マスターパスワードを変える
@@ -253,6 +272,7 @@ public struct CLI {
             case "import-1pux": try cmdImport1PUX(rest)
             case "export": try cmdExport(rest)
             case "run": return try cmdRun(rest)
+            case "mcp": try cmdMCP(rest)
             case "plugin": return try cmdPlugin(rest)
             case "scan": try cmdScan(rest)
             case "env": try cmdEnv(rest)
@@ -1812,6 +1832,14 @@ public struct CLI {
     }
 
     func execResolving(_ command: [String], environment base: [String: String], mask: Bool, label: String) throws -> Int32 {
+        let (environment, secrets) = try resolvedEnvironment(base, label: label)
+        if mask {
+            return try env.runner.runMasked(command, environment: environment, secrets: secrets)
+        }
+        return try env.runner.exec(command, environment: environment)
+    }
+
+    func resolvedEnvironment(_ base: [String: String], label: String) throws -> ([String: String], [String]) {
         var environment = base
         var references: [String: SecretReference] = [:]
         for (key, value) in environment where SecretReference.isReference(value) {
@@ -1835,10 +1863,7 @@ public struct CLI {
                 throw UsageError(message: "解決できない参照: \(missing.sorted().joined(separator: ", "))")
             }
         }
-        if mask {
-            return try env.runner.runMasked(command, environment: environment, secrets: secrets)
-        }
-        return try env.runner.exec(command, environment: environment)
+        return (environment, secrets)
     }
 
     var pluginConfigURL: URL {
