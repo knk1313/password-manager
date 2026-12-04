@@ -8,9 +8,11 @@ public struct WatchtowerReport: Equatable, Sendable {
     public var expired: [UUID] = []
     public var expiringSoon: [UUID] = []
     public var expiryText: [UUID: String] = [:]
+    public var twoFactorAvailable: [UUID] = []
+    public var twoFactorSite: [UUID: String] = [:]
 
     public var issueCount: Int {
-        Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised + expired + expiringSoon).count
+        Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised + expired + expiringSoon + twoFactorAvailable).count
     }
 
     public func issues(for id: UUID) -> [String] {
@@ -21,12 +23,18 @@ public struct WatchtowerReport: Equatable, Sendable {
         if reused.contains(where: { $0.contains(id) }) { out.append("使い回し") }
         if weak.contains(id) { out.append("弱いパスワード") }
         if unsecuredWebsites.contains(id) { out.append("http のサイト") }
+        if let site = twoFactorSite[id] { out.append("2段階認証を使える（\(site)）") }
         return out
     }
 }
 
 public enum Watchtower {
-    public static func analyze(_ items: [Item], compromisedPasswords: Set<String> = [], now: Date = Date()) -> WatchtowerReport {
+    public static func analyze(
+        _ items: [Item],
+        compromisedPasswords: Set<String> = [],
+        twoFactor: TwoFactorDirectory? = nil,
+        now: Date = Date()
+    ) -> WatchtowerReport {
         var report = WatchtowerReport()
         let active = items.filter { !$0.isArchived }
         for item in active.sorted(by: { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }) {
@@ -57,6 +65,13 @@ public enum Watchtower {
         report.unsecuredWebsites = active.filter { item in
             item.urls.contains { $0.lowercased().hasPrefix("http://") }
         }.map(\.id)
+        if let twoFactor {
+            for item in active {
+                guard let site = twoFactor.site(for: item) else { continue }
+                report.twoFactorAvailable.append(item.id)
+                report.twoFactorSite[item.id] = site
+            }
+        }
         return report
     }
 }

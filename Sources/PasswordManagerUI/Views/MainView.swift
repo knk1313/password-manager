@@ -194,6 +194,7 @@ struct WatchtowerSummary: View {
                 summary("弱い", report.weak.count)
                 summary("http", report.unsecuredWebsites.count)
                 summary("期限", report.expired.count + report.expiringSoon.count)
+                summary("2段階", report.twoFactorAvailable.count)
             }
             HStack {
                 switch model.breachCheck {
@@ -214,12 +215,38 @@ struct WatchtowerSummary: View {
                 .help("パスワードの SHA-1 の先頭5文字だけを Have I Been Pwned に送って調べる")
             }
             .font(.caption)
+            HStack {
+                switch model.twoFactorCheck {
+                case .notRun:
+                    Text(model.twoFactorDirectory == nil ? "2段階認証の確認はまだ" : "2段階認証: 前に取った一覧で確認")
+                        .foregroundStyle(.secondary)
+                case .running:
+                    ProgressView().controlSize(.small)
+                case .finished(let date):
+                    Text("2段階認証の一覧: \(date.formatted(date: .abbreviated, time: .omitted))（\(TwoFactorDirectory.source)）")
+                        .foregroundStyle(.secondary)
+                case .failed(let message):
+                    Text(message).foregroundStyle(.red).lineLimit(2)
+                }
+                Spacer()
+                Button("2段階認証を確認") {
+                    Task { await model.checkTwoFactor() }
+                }
+                .disabled(isTwoFactorRunning)
+                .help("2fa.directory から、ワンタイムパスワードを使えるサイトの一覧を丸ごと取って手元で照らし合わせる。保管庫の中身は送らない。一覧は7日間使い回す")
+            }
+            .font(.caption)
         }
         .padding(12)
     }
 
     var isRunning: Bool {
         if case .running = model.breachCheck { return true }
+        return false
+    }
+
+    var isTwoFactorRunning: Bool {
+        if case .running = model.twoFactorCheck { return true }
         return false
     }
 
