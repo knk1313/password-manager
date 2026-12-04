@@ -116,6 +116,10 @@ function guard(task) {
   };
 }
 
+function signInHint(item) {
+  return `${item.title} は ${item.signInWith} でサインインします。ページのサインインのボタンから選んでください`;
+}
+
 function render(tab, items, target, onPick) {
   for (const item of items) {
     const row = document.createElement("li");
@@ -124,13 +128,15 @@ function render(tab, items, target, onPick) {
     title.className = "title";
     title.textContent = item.title;
     button.append(title);
-    if (item.username) {
+    const detail = item.signInWith ?? item.username;
+    if (detail) {
       const username = document.createElement("span");
       username.className = "username";
-      username.textContent = item.username;
+      username.textContent = detail;
       button.append(username);
     }
-    button.addEventListener("click", () => onPick(tab, item).catch((error) => show(String(error.message ?? error))));
+    const pick = item.signInWith ? async () => show(signInHint(item)) : onPick;
+    button.addEventListener("click", () => pick(tab, item).catch((error) => show(String(error.message ?? error))));
     row.append(button);
     target.append(row);
   }

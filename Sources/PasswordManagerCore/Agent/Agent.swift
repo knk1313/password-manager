@@ -80,6 +80,7 @@ public struct AgentItem: Codable, Equatable, Sendable {
     public var hasPassword: Bool
     public var hasOneTimeCode: Bool
     public var kind: String?
+    public var signInWith: String?
 
     public init(_ item: Item) {
         id = item.id.uuidString
@@ -88,6 +89,7 @@ public struct AgentItem: Codable, Equatable, Sendable {
         hasPassword = !item.password.isEmpty
         hasOneTimeCode = TOTPConfiguration(parsing: item.totp) != nil
         kind = item.category.rawValue
+        signInWith = item.signInWith?.displayText
     }
 }
 

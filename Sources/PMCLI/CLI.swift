@@ -123,6 +123,7 @@ public struct CLI {
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
                                              C は login・password・api・note・ssh・document・card・identity・db・server・wifi（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
+                                             --sign-in-with google:メール で、パスワードでなく Google などでサインインするログインにする
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
@@ -135,6 +136,7 @@ public struct CLI {
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
+      pm sign-ins [アカウント]                 Google や Apple でサインインするサービスを、アカウントごとに出す
       pm env mount .env [--item 名前]          .env を名前付きパイプにし、アプリが読むたびに値を渡す（--item で値を保管庫に移す）
       pm env unmount .env | ls                マウントを外して参照だけのファイルに戻す / 一覧を出す
       pm otp import [--dry-run]               otpauth:// や認証アプリの書き出し（otpauth-migration://）を標準入力から取り込む
@@ -196,6 +198,7 @@ public struct CLI {
             case "plugin": return try cmdPlugin(rest)
             case "scan": try cmdScan(rest)
             case "env": try cmdEnv(rest)
+            case "sign-ins": try cmdSignIns(rest)
             case "otp": try cmdOTP(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
@@ -372,11 +375,18 @@ public struct CLI {
 
     func cmdAdd(_ args: [String]) throws {
         let parsed = try parseArguments(
-            args, values: ["category", "username", "url", "tag", "length", "file", "expires"], flags: ["generate"]
+            args, values: ["category", "username", "url", "tag", "length", "file", "expires", "sign-in-with"], flags: ["generate"]
         )
         let expiresAt = try parsed.value("expires").map(CLI.expiryDate)
         guard parsed.positionals.count == 1 else { throw UsageError(message: "add にはタイトルを1つ渡す") }
         let category = try CLI.category(parsed.value("category"))
+        let signInWith = try parsed.value("sign-in-with").map { text -> SignInWith in
+            guard let signIn = SignInWith(parsing: text) else {
+                throw UsageError(message: "--sign-in-with は google:メール の形（google・apple・microsoft・github・facebook・x・line・yahoo・other）")
+            }
+            guard category == .login else { throw UsageError(message: "--sign-in-with はログインの項目だけに付ける") }
+            return signIn
+        }
         if parsed.value("length") != nil && !parsed.has("generate") {
             throw UsageError(message: "--length は --generate と一緒に使う")
         }
@@ -397,7 +407,7 @@ public struct CLI {
                 throw UsageError(message: "長さは\(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound)にする")
             }
             password = PasswordGenerator.generate(GeneratorOptions(length: length))
-        } else if category == .secureNote || category == .document || ItemTemplate.isForm(category) {
+        } else if category == .secureNote || category == .document || ItemTemplate.isForm(category) || signInWith != nil {
             password = ""
         } else {
             password = try readSecretValue(label: "パスワード")
@@ -424,7 +434,8 @@ public struct CLI {
                 tags: parsed.all("tag"),
                 createdAt: env.now(),
                 expiresAt: expiresAt,
-                attachments: attachments
+                attachments: attachments,
+                signInWith: signInWith
             ))
             try contents.checkAttachmentLimits()
         }
@@ -695,6 +706,28 @@ public struct CLI {
         }
         if result.truncated {
             env.writeErr("ファイルが多すぎるので、途中で止めた。フォルダーを絞って調べる\n")
+        }
+    }
+
+    func cmdSignIns(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.count <= 1 else { throw UsageError(message: "使い方: pm sign-ins [アカウント]") }
+        let filter = parsed.positionals.first
+        let (session, _) = try unlock()
+        let accounts = session.contents.signInAccounts.filter { account in
+            guard let filter else { return true }
+            return account.signIn.account.localizedCaseInsensitiveContains(filter)
+                || account.signIn.provider.displayName.localizedCaseInsensitiveContains(filter)
+        }
+        guard !accounts.isEmpty else {
+            env.writeErr("ほかのアカウントでサインインする項目はない（pm add 名前 --sign-in-with google:メール で足す）\n")
+            return
+        }
+        for account in accounts {
+            env.writeOut(account.signIn.displayText + "\n")
+            for item in account.items {
+                env.writeOut("  \(item.title)\t\(item.urls.first ?? "")\n")
+            }
         }
     }
 

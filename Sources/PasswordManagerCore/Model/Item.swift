@@ -91,6 +91,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var archivedAt: Date?
     public var expiresAt: Date?
     public var attachments: [Attachment]
+    public var signInWith: SignInWith?
 
     public static let maxHistory = 20
 
@@ -112,7 +113,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         passwordHistory: [PasswordHistoryEntry] = [],
         archivedAt: Date? = nil,
         expiresAt: Date? = nil,
-        attachments: [Attachment] = []
+        attachments: [Attachment] = [],
+        signInWith: SignInWith? = nil
     ) {
         self.id = id
         self.category = category
@@ -132,6 +134,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.archivedAt = archivedAt
         self.expiresAt = expiresAt
         self.attachments = attachments
+        self.signInWith = signInWith
     }
 
     public init(from decoder: Decoder) throws {
@@ -154,6 +157,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
         expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
         attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
+        signInWith = try container.decodeIfPresent(SignInWith.self, forKey: .signInWith)
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -164,6 +168,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
 
     public var subtitle: String {
         if let summary = formSummary { return summary }
+        if let signInWith { return signInWith.displayText }
         if !username.isEmpty { return username }
         if let host = primaryURL?.host { return host }
         return category.displayName
@@ -172,7 +177,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         if q.isEmpty { return true }
-        let haystacks = [title, username] + urls + tags + customFields.map(\.label) + attachments.map(\.name)
+        let haystacks = [title, username, signInWith?.account ?? ""] + urls + tags + customFields.map(\.label) + attachments.map(\.name)
         return haystacks.contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
@@ -219,6 +224,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         tags = Array(Set(edited.tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })).sorted()
         favorite = edited.favorite
         attachments = edited.attachments
+        signInWith = edited.signInWith.flatMap { $0.account.isEmpty && $0.provider == .other ? nil : $0 }
         expiresAt = edited.expiresAt
         if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {
             expiresAt = expiry.firstDayAfter

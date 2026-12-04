@@ -208,6 +208,10 @@ struct QuickAccessView: View {
             finish("\(item.title) の公開鍵をコピーした")
             return
         }
+        if let item = current, let signIn = item.signInWith {
+            copiedMessage = "\(item.title) は \(signIn.displayText) でサインインする"
+            return
+        }
         copy(\.password, label: "パスワード")
     }
 
