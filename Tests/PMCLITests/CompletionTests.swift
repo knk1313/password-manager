@@ -41,7 +41,7 @@ final class CompletionTests: XCTestCase {
         XCTAssertEqual(h.run("completion", "zsh"), 0, h.err)
         XCTAssertTrue(h.out.hasPrefix("#compdef pm\n"))
         XCTAssertTrue(h.out.contains("    'folder:フォルダを作る・変える・消す'\n"))
-        XCTAssertTrue(h.out.contains("    folder) extra=(ls create rename autofill rm --no-autofill) ;;\n"))
+        XCTAssertTrue(h.out.contains("    folder) extra=(ls create rename autofill agents rm --no-autofill) ;;\n"))
         XCTAssertTrue(h.out.contains("  compdef _pm pm\n"))
         XCTAssertEqual(h.run("completion", "bash"), 0, h.err)
         XCTAssertTrue(h.out.contains("      ls) candidates=\"--archived --folder --category --tag --favorite --json\" ;;\n"))
