@@ -881,6 +881,26 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("watchtower", "dummy-extra"), 0)
     }
 
+    func testWatchtowerIgnoreAndUnignore() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Kiosk", "--category", "login", answers: [pw], stdin: "1234\n")
+        XCTAssertEqual(h.run("watchtower", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains("Dummy Kiosk\t弱いパスワード"), h.out)
+        XCTAssertEqual(h.run("watchtower", "ignore", "Dummy Kiosk", "weak", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("無視している警告: 弱いパスワード"), h.err)
+        XCTAssertEqual(h.run("watchtower", answers: [pw]), 0, h.err)
+        XCTAssertFalse(h.out.contains("Dummy Kiosk"), h.out)
+        XCTAssertTrue(h.err.contains("1件の項目で警告を無視している"), h.err)
+        XCTAssertEqual(h.run("watchtower", "--ignored", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("Dummy Kiosk\tweak\t"), h.out)
+        XCTAssertEqual(h.run("watchtower", "ignore", "Dummy Kiosk", "dummy-kind", answers: [pw]), 2)
+        XCTAssertEqual(h.run("watchtower", "ignore", "Dummy Kiosk"), 2)
+        XCTAssertEqual(h.run("watchtower", "unignore", "Dummy Kiosk", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("警告をすべて出す"), h.err)
+        XCTAssertEqual(h.run("watchtower", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains("Dummy Kiosk\t弱いパスワード"), h.out)
+    }
+
     func testEmergencyKitWritesTheSecretKey() throws {
         let h = try initialized()
         let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))

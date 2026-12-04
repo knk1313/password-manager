@@ -137,7 +137,9 @@ public struct CLI {
       pm history 項目 [--field F] [--reveal]   上書きしたパスワード・トークンなどの前の値を出す（--reveal で値も出す）
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
-      pm watchtower                            弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す
+      pm watchtower [--ignored]                弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す
+      pm watchtower ignore 項目 問題... | unignore 項目 [問題...]
+                                             項目の警告を無視する / 戻す（問題は weak・reused・http・2fa など）
       pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
       pm detach 項目 名前                      項目からファイルを外す
@@ -563,8 +565,46 @@ public struct CLI {
         }
     }
 
+    func cmdWatchtowerIgnore(_ args: [String], ignore: Bool) throws {
+        let kinds = WatchtowerIssue.allCases.map(\.rawValue).joined(separator: "・")
+        guard let name = args.first, ignore ? args.count >= 2 : true else {
+            throw UsageError(message: "pm watchtower ignore 項目 問題... / pm watchtower unignore 項目 [問題...]。問題は \(kinds)")
+        }
+        var picked: [WatchtowerIssue] = []
+        for text in args.dropFirst() {
+            guard let kind = WatchtowerIssue(rawValue: text.lowercased()) else {
+                throw UsageError(message: "\(text) は問題の名前ではない。\(kinds) から選ぶ")
+            }
+            if !picked.contains(kind) { picked.append(kind) }
+        }
+        let (session, _) = try unlock()
+        var title = name
+        var remaining: [WatchtowerIssue] = []
+        try session.modify { contents in
+            var item = try contents.find(name)
+            title = item.title
+            if ignore {
+                for kind in picked where !item.watchtowerIgnored.contains(kind) { item.watchtowerIgnored.append(kind) }
+            } else if picked.isEmpty {
+                item.watchtowerIgnored = []
+            } else {
+                item.watchtowerIgnored.removeAll { picked.contains($0) }
+            }
+            remaining = item.watchtowerIgnored
+            try contents.update(item, at: env.now())
+        }
+        if remaining.isEmpty {
+            env.writeErr("\(title) の Watchtower の警告をすべて出す\n")
+        } else {
+            env.writeErr("\(title) で無視している警告: \(remaining.map(\.label).joined(separator: "・"))\n")
+        }
+    }
+
     func cmdWatchtower(_ args: [String]) throws {
-        guard args.isEmpty else { throw UsageError(message: "watchtower は引数を受け取らない") }
+        if args.first == "ignore" { return try cmdWatchtowerIgnore(Array(args.dropFirst()), ignore: true) }
+        if args.first == "unignore" { return try cmdWatchtowerIgnore(Array(args.dropFirst()), ignore: false) }
+        let parsed = try parseArguments(args, flags: ["ignored"])
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "watchtower は項目を受け取らない（無視するなら pm watchtower ignore 項目 問題）") }
         let (session, _) = try unlock()
         let support = env.store.supportDirectory
         let twoFactor = (try? Data(contentsOf: support.appendingPathComponent("2fa-directory.json")))
@@ -572,6 +612,19 @@ public struct CLI {
         let breaches = (try? Data(contentsOf: support.appendingPathComponent("breaches.json")))
             .flatMap { try? BreachedSites(parsing: $0) }
         let report = Watchtower.analyze(session.contents.items, twoFactor: twoFactor, breaches: breaches, now: env.now())
+        if parsed.has("ignored") {
+            let ignoredItems = session.contents.activeItems
+                .filter { !$0.watchtowerIgnored.isEmpty }
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            for item in ignoredItems {
+                let labels: [String] = item.watchtowerIgnored.map { kind in
+                    (report.ignored[item.id]?.contains(kind) ?? false) ? kind.rawValue : kind.rawValue + "（いまは出ていない）"
+                }
+                env.writeOut("\(item.title)\t\(labels.joined(separator: "・"))\t\(item.id.uuidString.lowercased())\n")
+            }
+            if ignoredItems.isEmpty { env.writeErr("無視している警告はない\n") }
+            return
+        }
         let flagged = session.contents.activeItems
             .filter { !report.issues(for: $0.id).isEmpty }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -579,6 +632,9 @@ public struct CLI {
             env.writeOut("\(item.title)\t\(report.issues(for: item.id).joined(separator: "・"))\t\(item.id.uuidString.lowercased())\n")
         }
         if flagged.isEmpty { env.writeErr("問題のある項目はない\n") }
+        if report.ignoredCount > 0 {
+            env.writeErr("ほかに \(report.ignoredCount)件の項目で警告を無視している（pm watchtower --ignored で出す）\n")
+        }
         var missing: [String] = []
         if twoFactor == nil { missing.append("2段階認証") }
         if breaches == nil { missing.append("漏えいしたサイト") }
