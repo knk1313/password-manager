@@ -131,7 +131,7 @@ public struct CLI {
                                              --folder F でフォルダに入れる（項目は pm://F/項目/フィールド でも指せる）
       pm edit 項目 [--title T] [--username U] [--url U]... [--add-url U]... [--remove-url U]...
                                              タイトル・ユーザー名・URL を変える（--url は全部置き換える）
-      pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
+      pm set 項目 フィールド [--create] [--section S]  フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
       pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
       pm link 項目 [つなぐ項目]                 関連する項目を出す / 2つの項目をつなぐ（サーバーと SSH キーなど）
@@ -468,6 +468,7 @@ public struct CLI {
         var label: String
         var field: String
         var reference: String
+        var section: String?
         var value: String?
     }
 
@@ -498,7 +499,8 @@ public struct CLI {
         let fields: [ItemField] = try contents.referenceFields(for: item).map { field in
             let reference = contents.reference(for: item, field: field.field)
             let value: String? = try reveal ? reference.resolve(in: contents, at: now) : nil
-            return ItemField(label: field.label, field: field.field, reference: reference.description, value: value)
+            let section: String? = item.customFields.first { $0.label == field.label }.map(\.section).flatMap { $0.isEmpty ? nil : $0 }
+            return ItemField(label: field.label, field: field.field, reference: reference.description, section: section, value: value)
         }
         try writeJSON(ItemDetail(
             id: item.id.uuidString.lowercased(), title: item.title, category: item.category.rawValue,
@@ -704,9 +706,13 @@ public struct CLI {
     }
 
     func cmdSet(_ args: [String]) throws {
-        let parsed = try parseArguments(args, flags: ["create"])
+        let parsed = try parseArguments(args, values: ["section"], flags: ["create"])
         guard parsed.positionals.count == 2 else { throw UsageError(message: "set には項目とフィールドを渡す") }
         let (title, field) = (parsed.positionals[0], parsed.positionals[1])
+        let section = parsed.value("section")?.trimmingCharacters(in: .whitespaces)
+        if section != nil, CLI.builtInFields.contains(field.lowercased()) {
+            throw UsageError(message: "--section は自分で足したフィールドにだけ付けられる")
+        }
         let value = try readSecretValue(label: field)
         let (session, _) = try unlock()
         var created = false
@@ -722,10 +728,15 @@ public struct CLI {
                 created = true
             }
             CLI.setField(&item, field: field, value: value)
+            if let section, let index = item.customFields.firstIndex(where: { $0.label.caseInsensitiveCompare(field) == .orderedSame }) {
+                item.customFields[index].section = section
+            }
             try contents.update(item, at: env.now())
         }
         env.writeErr(created ? "\(title) を作って \(field) を設定した\n" : "\(title) の \(field) を設定した\n")
     }
+
+    static let builtInFields: Set<String> = ["password", "credential", "username", "notes", "note", "url", "website", "otp", "totp"]
 
     static func setField(_ item: inout Item, field: String, value: String) {
         switch field.lowercased() {

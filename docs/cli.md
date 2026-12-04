@@ -13,7 +13,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm add 名前 --category db\|server\|wifi` | データベース・サーバー・Wi-Fi の項目を作る。パスワードを聞き、ホストなどの欄は `pm set` で入れる |
 | `pm add 名前 --category bank\|license\|membership\|id` | 銀行口座・ソフトウェアライセンス・会員証・身分証の項目を作る。パスワードは聞かず、欄は `pm set` で入れる（身分証の `有効期限` は YYYY-MM-DD） |
 | `pm read pm://DB/connection-url` | データベースの項目から `postgres://ユーザー:パスワード@ホスト:ポート/名前` の形の接続URLを作って出す。`.env` の `DATABASE_URL` にそのまま使える |
-| `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
+| `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から）。`--section S` でセクションに |
 | `pm rm 項目` | 最近削除した項目に移す（30日で消える。`--archive` でアーカイブに、`--permanent` で完全に消す） |
 | `pm folder` | フォルダの一覧を出す。`create 名前 [--no-autofill]`・`rename 名前 新しい名前`・`autofill 名前 on\|off`・`rm 名前` で作る・変える・消す |
 | `pm mv 項目 フォルダ` | 項目を別のフォルダに移す。`pm add --folder F` で最初から入れ、`pm ls --folder F` で絞る |
@@ -22,7 +22,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm history 項目` | 上書きしたトークンやパスワードの前の値を番号付きで出す（値は `--reveal` のときだけ。`--field F` で絞る。`restore 項目 番号` で戻す） |
 | `pm edit 項目 --title T --username U --url U` | タイトル・ユーザー名・URL を変える。`--add-url` `--remove-url` で1つずつ足す・外す |
 | `pm versions 項目` | タイトル・URL・メモなどの以前の内容を出す。`restore 項目 番号` で戻す |
-| `pm duplicate 項目` | 項目を同じフォルダに複製する（`--title T` でタイトルを決める。パスキー・履歴・つながりは写さない） |
+| `pm duplicate 項目` | 項目を同じフォルダに複製する（`--title T` でタイトルを決める。パスキーと履歴は写さない） |
 | `pm link 項目 [つなぐ項目]` | 2つの項目を両方向につなぐ。1つだけ渡すとつながっている項目を `タイトル\t種類\tid` で出す |
 | `pm unlink 項目 つないだ項目` | つながりを外す |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
