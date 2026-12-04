@@ -309,9 +309,17 @@ struct ItemDetailView: View {
                         FieldRow(label: "ウェブサイト", value: url, openURL: URL(string: url))
                         Divider()
                     }
-                    ForEach(item.customFields) { field in
-                        FieldRow(label: field.label, value: field.value, concealed: field.concealed, monospaced: true)
-                        Divider()
+                    ForEach(item.fieldGroups, id: \.section) { group in
+                        if !group.section.isEmpty {
+                            Text(group.section)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 8)
+                        }
+                        ForEach(group.fields) { field in
+                            FieldRow(label: field.label, value: field.value, concealed: field.concealed, monospaced: true)
+                            Divider()
+                        }
                     }
                     if let connection = item.databaseURL {
                         FieldRow(label: "接続URL", value: connection, concealed: true, monospaced: true)
@@ -499,6 +507,9 @@ struct ItemEditView: View {
                 Section("フィールド") {
                     ForEach(draft.customFields) { field in
                         HStack {
+                            TextField("セクション", text: fieldBinding(field.id, \.section))
+                                .frame(maxWidth: 100)
+                                .help("同じセクション名のフィールドを、詳細でまとめて見出しの下に出す")
                             TextField("名前", text: fieldBinding(field.id, \.label))
                                 .frame(maxWidth: 160)
                             if field.concealed {

@@ -77,12 +77,45 @@ public struct CustomField: Codable, Hashable, Identifiable, Sendable {
     public var label: String
     public var value: String
     public var concealed: Bool
+    public var section: String
 
-    public init(id: UUID = UUID(), label: String, value: String, concealed: Bool = true) {
+    public init(id: UUID = UUID(), label: String, value: String, concealed: Bool = true, section: String = "") {
         self.id = id
         self.label = label
         self.value = value
         self.concealed = concealed
+        self.section = section
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        value = try container.decode(String.self, forKey: .value)
+        concealed = try container.decode(Bool.self, forKey: .concealed)
+        section = try container.decodeIfPresent(String.self, forKey: .section) ?? ""
+    }
+}
+
+public struct FieldGroup: Equatable, Sendable {
+    public var section: String
+    public var fields: [CustomField]
+}
+
+extension Item {
+    public var fieldGroups: [FieldGroup] {
+        var groups: [FieldGroup] = []
+        for field in customFields {
+            let name = field.section.trimmingCharacters(in: .whitespaces)
+            if let index = groups.firstIndex(where: { $0.section == name }) {
+                groups[index].fields.append(field)
+            } else if name.isEmpty {
+                groups.insert(FieldGroup(section: name, fields: [field]), at: 0)
+            } else {
+                groups.append(FieldGroup(section: name, fields: [field]))
+            }
+        }
+        return groups
     }
 }
 

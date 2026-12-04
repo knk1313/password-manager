@@ -767,6 +767,24 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("edit", "GitHub Work", "--title", " "), 2)
     }
 
+    func testSetPutsFieldsInSections() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("set", "Dummy DB", "host", "--create", "--section", "接続", answers: [pw], stdin: "dummy.example"), 0, h.err)
+        XCTAssertEqual(h.run("set", "Dummy DB", "token", answers: [pw], stdin: "dummy-token"), 0, h.err)
+        XCTAssertEqual(h.run("get", "Dummy DB", "--json", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains(#""section" : "接続""#), h.out)
+        XCTAssertEqual(h.out.components(separatedBy: #""section""#).count, 2, h.out)
+
+        XCTAssertEqual(h.run("set", "Dummy DB", "token", "--section", "鍵", answers: [pw], stdin: "dummy-token-2"), 0, h.err)
+        h.run("get", "Dummy DB", "--json", answers: [pw])
+        XCTAssertTrue(h.out.contains(#""section" : "鍵""#), h.out)
+        XCTAssertEqual(h.run("get", "Dummy DB", "--field", "token", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-token-2")
+
+        XCTAssertEqual(h.run("set", "Dummy DB", "password", "--section", "鍵", answers: [pw], stdin: "dummy"), 2)
+        XCTAssertTrue(h.err.contains("--section"), h.err)
+    }
+
     func testDuplicateCopiesValuesIntoTheSameFolder() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("folder", "create", "Work", answers: [pw]), 0, h.err)

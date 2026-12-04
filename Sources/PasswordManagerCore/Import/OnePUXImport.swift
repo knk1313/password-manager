@@ -158,8 +158,9 @@ public enum OnePUXImporter {
         .prefix(Item.maxHistory)
         .map { $0 }
         for section in details["sections"] as? [[String: Any]] ?? [] {
+            let name = (section["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             for field in section["fields"] as? [[String: Any]] ?? [] {
-                apply(field, to: &item)
+                apply(field, to: &item, section: name)
             }
         }
         return item
@@ -211,7 +212,7 @@ public enum OnePUXImporter {
         return nil
     }
 
-    static func apply(_ field: [String: Any], to item: inout Item) {
+    static func apply(_ field: [String: Any], to item: inout Item, section: String = "") {
         guard let value = fieldValue(field["value"]) else { return }
         let text = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -272,7 +273,7 @@ public enum OnePUXImporter {
             unique = "\(label) \(number)"
             number += 1
         }
-        item.customFields.append(CustomField(label: unique, value: text, concealed: concealed))
+        item.customFields.append(CustomField(label: unique, value: text, concealed: concealed, section: section))
     }
 
     @discardableResult
