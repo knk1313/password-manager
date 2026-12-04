@@ -479,14 +479,21 @@ final class CLITests: XCTestCase {
             Data(#"{"kind":"list","url":"https://example.com/login"}"#.utf8),
             Data(#"{"kind":"resolve"}"#.utf8),
             Data(#"{"kind":"file","itemID":"Dummy env"}"#.utf8),
+            Data(#"{"kind":"save","url":"https://example.com/signup","username":"dummy-user","password":"dummy-pass-1"}"#.utf8),
             Data("not json".utf8),
             Data(repeating: 0x20, count: NativeMessaging.maxIncomingBytes + 1),
         ])
         h.nativePort = port
         XCTAssertEqual(h.run("chrome-extension://jeglfkeklchemchhlahikbboeepknefa/"), 0)
-        XCTAssertEqual(agent.requests, [AgentRequest(kind: .list, command: "Chrome 拡張", url: "https://example.com/login")])
+        XCTAssertEqual(agent.requests, [
+            AgentRequest(kind: .list, command: "Chrome 拡張", url: "https://example.com/login"),
+            AgentRequest(
+                kind: .save, command: "Chrome 拡張", url: "https://example.com/signup",
+                credentials: AgentCredentials(username: "dummy-user", password: "dummy-pass-1", oneTimeCode: nil)
+            ),
+        ])
         let statuses = try port.outgoing.map { try JSONDecoder().decode(AgentResponse.self, from: $0).status }
-        XCTAssertEqual(statuses, [.ok, .error, .error, .error, .error])
+        XCTAssertEqual(statuses, [.ok, .error, .error, .ok, .error, .error])
     }
 
     func testNativeHostAnswersLockedWithoutTheApp() throws {

@@ -415,6 +415,35 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertEqual(model.agentGrants.count, 2)
     }
 
+    func testBrowserSavesLoginsIntoTheVault() async throws {
+        let model = await makeModel()
+        let save = AgentRequest(
+            kind: .save, command: "Chrome 拡張", url: "https://example.com/signup",
+            credentials: AgentCredentials(username: "dummy-user", password: "dummy-pass-1", oneTimeCode: nil)
+        )
+        let created = await model.handleAgentRequest(save, from: peer)
+        XCTAssertEqual(created.status, .ok, created.message ?? "")
+        XCTAssertEqual(biometrics.prompts, 1)
+        let item = try XCTUnwrap(model.contents.items.first { $0.title == "example.com" })
+        XCTAssertEqual(item.password, "dummy-pass-1")
+        XCTAssertEqual(item.urls, ["https://example.com"])
+
+        model.reloadFromDisk()
+        XCTAssertEqual(model.contents.item(id: item.id)?.password, "dummy-pass-1")
+
+        let revision = model.contents.revision
+        let same = await model.handleAgentRequest(save, from: peer)
+        XCTAssertEqual(same.status, .ok)
+        XCTAssertEqual(model.contents.revision, revision)
+
+        var bad = save
+        bad.credentials?.password = ""
+        let rejected = await model.handleAgentRequest(bad, from: peer)
+        XCTAssertEqual(rejected.status, .error)
+        XCTAssertEqual(model.contents.revision, revision)
+        XCTAssertNil(model.errorMessage)
+    }
+
     func testDeniedWithoutApproval() async {
         let model = await makeModel()
         biometrics.succeeds = false

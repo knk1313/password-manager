@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { fillPage } from "./fill.js";
+import { fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
 
 class FakeInput {
   constructor({ type = "text", name = "", id = "", autocomplete = "", hidden = false, disabled = false }) {
@@ -95,4 +95,87 @@ test("パスワード欄がない最初の画面では、ユーザー名らし�
 test("入れる欄がなければ no-fields を返す", () => {
   page([]);
   assert.deepEqual(fillPage("https://login.example.com", credentials), { filled: [], reason: "no-fields" });
+});
+
+function typed(input, value) {
+  input.value = value;
+  return input;
+}
+
+test("保存するときは、入力済みのパスワードと直前のユーザー名を読む", () => {
+  page([
+    typed(new FakeInput({ name: "q" }), "dummy-search"),
+    typed(new FakeInput({ type: "email", name: "email" }), " dummy-user@example.com "),
+    typed(new FakeInput({ type: "password" }), "dummy-pass-typed"),
+  ]);
+  assert.deepEqual(readLogin("https://login.example.com"), {
+    username: "dummy-user@example.com",
+    password: "dummy-pass-typed",
+    reason: null,
+  });
+});
+
+test("パスワードが空なら保存するものがない", () => {
+  page([typed(new FakeInput({ name: "user" }), "dummy-user"), new FakeInput({ type: "password" })]);
+  assert.equal(readLogin("https://login.example.com").reason, "no-password");
+});
+
+test("隠れたパスワード欄や別の origin からは読まない", () => {
+  page([typed(new FakeInput({ type: "password", hidden: true }), "dummy-hidden")]);
+  assert.equal(readLogin("https://login.example.com").reason, "no-password");
+  page([typed(new FakeInput({ type: "password" }), "dummy-pass")], "https://evil.example.net");
+  assert.deepEqual(readLogin("https://login.example.com"), { username: "", password: "", reason: "origin" });
+});
+
+test("新しいパスワードは new-password の欄すべてに入れ、今のパスワード欄は残す", () => {
+  const [user, current, next, again] = page([
+    typed(new FakeInput({ name: "user" }), "dummy-user"),
+    typed(new FakeInput({ type: "password", autocomplete: "current-password" }), "dummy-old"),
+    new FakeInput({ type: "password", autocomplete: "new-password" }),
+    new FakeInput({ type: "password", autocomplete: "new-password" }),
+  ]);
+  const result = fillNewPassword("https://login.example.com", "dummy-new-pass", false);
+  assert.deepEqual(result, { filled: 2, username: "dummy-user", reason: null });
+  assert.equal(user.value, "dummy-user");
+  assert.equal(current.value, "dummy-old");
+  assert.equal(next.value, "dummy-new-pass");
+  assert.equal(again.value, "dummy-new-pass");
+});
+
+test("印のない登録画面ではパスワード欄すべてに入れ、試すだけなら何も入れない", () => {
+  const [, password, confirm] = page([
+    typed(new FakeInput({ type: "email" }), "dummy-user@example.com"),
+    new FakeInput({ type: "password" }),
+    new FakeInput({ type: "password" }),
+  ]);
+  assert.deepEqual(fillNewPassword("https://login.example.com", "dummy-new-pass", true), {
+    filled: 0,
+    username: "dummy-user@example.com",
+    reason: null,
+  });
+  assert.equal(password.value, "");
+  assert.equal(fillNewPassword("https://login.example.com", "dummy-new-pass", false).filled, 2);
+  assert.equal(confirm.value, "dummy-new-pass");
+});
+
+test("新しいパスワードを入れる欄がない・origin が違うときは入れない", () => {
+  page([new FakeInput({ name: "user" })]);
+  assert.equal(fillNewPassword("https://login.example.com", "dummy-new-pass", false).reason, "no-fields");
+  const [password] = page([new FakeInput({ type: "password" })], "https://evil.example.net");
+  assert.equal(fillNewPassword("https://login.example.com", "dummy-new-pass", false).reason, "origin");
+  assert.equal(password.value, "");
+});
+
+test("作るパスワードは長さどおりで、4種類の文字を必ず含み、毎回違う", () => {
+  const seen = new Set();
+  for (let i = 0; i < 200; i += 1) {
+    const password = generatePassword(24);
+    assert.equal(password.length, 24);
+    assert.match(password, /[a-z]/);
+    assert.match(password, /[A-Z]/);
+    assert.match(password, /[0-9]/);
+    assert.match(password, /[-_.!@#%+=?]/);
+    seen.add(password);
+  }
+  assert.equal(seen.size, 200);
 });
