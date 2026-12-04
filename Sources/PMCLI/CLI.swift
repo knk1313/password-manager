@@ -116,7 +116,9 @@ public struct CLI {
 
     使い方:
       pm init                                保管庫を作り、Secret Key を発行する
-      pm ls [検索語] [--archived] [--folder F] 項目の一覧（値は出さない）
+      pm ls [検索語] [--archived] [--folder F] [--category C]... [--tag T]... [--favorite] [--json]
+                                             項目の一覧（値は出さない。--json は id・タイトル・種類・フォルダ・タグなど）
+      pm tag 項目 [--add T]... [--remove T]...   タグを出す・付ける・外す
       pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・public-key・カスタムフィールド名）
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm ref 項目 [フィールド]                  .env や pm run に書く参照（pm://項目/フィールド）を出す。値は出さない
@@ -204,6 +206,7 @@ public struct CLI {
                 return 0
             case "init": try cmdInit(rest)
             case "ls": try cmdList(rest)
+            case "tag": try cmdTag(rest)
             case "get": try cmdGet(rest)
             case "read": try cmdRead(rest)
             case "ref": try cmdRef(rest)
@@ -375,19 +378,82 @@ public struct CLI {
         """)
     }
 
+    struct ListedItem: Encodable {
+        var id: String
+        var title: String
+        var category: String
+        var username: String
+        var folder: String
+        var tags: [String]
+        var favorite: Bool
+        var urls: [String]
+        var updatedAt: String
+    }
+
     func cmdList(_ args: [String]) throws {
-        let parsed = try parseArguments(args, values: ["folder"], flags: ["archived"])
+        let parsed = try parseArguments(args, values: ["folder", "category", "tag"], flags: ["archived", "favorite", "json"])
         guard parsed.positionals.count <= 1 else { throw UsageError(message: "ls に渡せる検索語は1つ") }
+        let categories: Set<ItemCategory> = try Set(parsed.all("category").map { try CLI.category($0) })
+        let tags = parsed.all("tag")
         let (session, _) = try unlock()
-        var items = parsed.has("archived") ? session.contents.archivedItems : session.contents.activeItems
+        let contents = session.contents
+        var items = parsed.has("archived") ? contents.archivedItems : contents.activeItems
         if let name = parsed.value("folder") {
-            let folderID = try session.contents.resolveFolder(name)
-            items = items.filter { session.contents.normalizedFolderID($0.folderID) == folderID }
+            let folderID = try contents.resolveFolder(name)
+            items = items.filter { contents.normalizedFolderID($0.folderID) == folderID }
         }
+        if !categories.isEmpty { items = items.filter { categories.contains($0.category) } }
+        for tag in tags {
+            items = items.filter { $0.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
+        }
+        if parsed.has("favorite") { items = items.filter(\.favorite) }
         let query = parsed.positionals.first ?? ""
-        for item in items.filter({ $0.matches(query) }).sorted(by: { $0.title.localizedStandardCompare($1.title) == .orderedAscending }) {
+        let listed = items.filter { $0.matches(query) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        if parsed.has("json") {
+            let formatter = ISO8601DateFormatter()
+            let rows: [ListedItem] = listed.map { item in
+                ListedItem(
+                    id: item.id.uuidString.lowercased(), title: item.title, category: item.category.rawValue,
+                    username: item.username, folder: contents.folderName(of: item), tags: item.tags,
+                    favorite: item.favorite, urls: item.urls, updatedAt: formatter.string(from: item.updatedAt)
+                )
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            env.writeOut(String(decoding: try encoder.encode(rows), as: UTF8.self) + "\n")
+            return
+        }
+        for item in listed {
             env.writeOut("\(item.title)\t\(item.category.rawValue)\t\(item.username)\t\(item.id.uuidString.lowercased())\n")
         }
+    }
+
+    func cmdTag(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["add", "remove"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "pm tag 項目 [--add タグ]... [--remove タグ]...") }
+        let adding = parsed.all("add").map { $0.trimmingCharacters(in: .whitespaces) }
+        let removing = parsed.all("remove").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !adding.contains(where: \.isEmpty), !removing.contains(where: \.isEmpty) else {
+            throw UsageError(message: "空のタグは付けられない")
+        }
+        let (session, _) = try unlock()
+        if adding.isEmpty && removing.isEmpty {
+            let item = try session.contents.find(parsed.positionals[0])
+            for tag in item.tags { env.writeOut(tag + "\n") }
+            return
+        }
+        var result: Item?
+        try session.modify { contents in
+            var item = try contents.find(parsed.positionals[0])
+            item.tags.removeAll { tag in removing.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
+            for tag in adding where !item.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                item.tags.append(tag)
+            }
+            try contents.update(item, at: env.now())
+            result = contents.item(id: item.id)
+        }
+        guard let result else { return }
+        env.writeErr(result.tags.isEmpty ? "\(result.title) のタグを全部外した\n" : "\(result.title) のタグ: \(result.tags.joined(separator: "・"))\n")
     }
 
     func cmdGet(_ args: [String]) throws {
