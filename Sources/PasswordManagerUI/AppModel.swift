@@ -37,12 +37,14 @@ enum AppError: Error, LocalizedError {
     case secretKeyNeeded
     case secretKeyMalformed
     case passwordsDiffer
+    case manyOneTimeCodes(Int)
 
     var errorDescription: String? {
         switch self {
         case .secretKeyNeeded: return "この Mac には Secret Key が保存されていない。緊急キットの Secret Key を入れる"
         case .secretKeyMalformed: return "Secret Key の形が違う（P1- で始まる）"
         case .passwordsDiffer: return "2回の入力が一致しない"
+        case .manyOneTimeCodes(let count): return "QR コードが\(count)個あり、どれがこの項目のものか分からない。1つだけ見える状態にする"
         }
     }
 }
@@ -101,6 +103,7 @@ public final class AppModel: ObservableObject {
     let terminalSession: @Sendable (AgentPeer) -> TerminalSession
     let now: () -> Date
     let fetchTwoFactorList: @Sendable () async throws -> Data
+    let scanQRCodes: @Sendable () async throws -> [String]
 
     private var session: VaultSession?
     private(set) var secretKey: SecretKey?
@@ -123,7 +126,8 @@ public final class AppModel: ObservableObject {
         clipboard: ClipboardManager = ClipboardManager(),
         terminalSession: @escaping @Sendable (AgentPeer) -> TerminalSession = TerminalSession.of,
         now: @escaping () -> Date = Date.init,
-        fetchTwoFactorList: @escaping @Sendable () async throws -> Data = AppModel.downloadTwoFactorList
+        fetchTwoFactorList: @escaping @Sendable () async throws -> Data = AppModel.downloadTwoFactorList,
+        scanQRCodes: @escaping @Sendable () async throws -> [String] = QRCodeReader.scanScreens
     ) {
         defaults.register(defaults: SettingsKey.defaults)
         self.store = store
@@ -136,6 +140,7 @@ public final class AppModel: ObservableObject {
         self.terminalSession = terminalSession
         self.now = now
         self.fetchTwoFactorList = fetchTwoFactorList
+        self.scanQRCodes = scanQRCodes
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
     }
@@ -413,6 +418,50 @@ public final class AppModel: ObservableObject {
             }
             guard errorMessage == nil else { return }
             importMessage = "\(counts.added)件を取り込みました（同じ項目 \(counts.duplicates)件と空の行 \(result.skippedEmpty)件は飛ばしました）。\(url.lastPathComponent) にはパスワードが平文で入っているので、ゴミ箱に入れて空にしてください。"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func scanOneTimeCode(for draft: Item, texts: [String]? = nil) async throws -> OneTimeAccount {
+        let found: [String]
+        if let texts {
+            found = texts
+        } else {
+            found = try await scanQRCodes()
+        }
+        let accounts = try OneTimeImport.scan(found).accounts
+        guard let first = accounts.first else { throw OneTimeImportError.nothingFound }
+        if accounts.count == 1 { return first }
+        var probe = draft
+        probe.category = .login
+        let matching = accounts.filter { !VaultContents(items: [probe]).items(matching: $0).isEmpty }
+        guard matching.count == 1 else { throw AppError.manyOneTimeCodes(accounts.count) }
+        return matching[0]
+    }
+
+    public func importOneTimeCodes(texts: [String]? = nil) async {
+        guard phase == .unlocked else { return }
+        do {
+            let found: [String]
+            if let texts {
+                found = texts
+            } else {
+                found = try await scanQRCodes()
+            }
+            let scan = try OneTimeImport.scan(found)
+            guard phase == .unlocked else { return }
+            var summary = OneTimeImportSummary()
+            mutate { contents in
+                summary = try contents.importOneTimeCodes(scan.accounts, at: now())
+            }
+            guard errorMessage == nil else { return }
+            var lines = ["ワンタイムパスワードを\(scan.accounts.count)件読み取りました。"]
+            if !summary.attached.isEmpty { lines.append("既存の項目に入れた: \(summary.attached.joined(separator: "、"))") }
+            if !summary.created.isEmpty { lines.append("新しく作った: \(summary.created.joined(separator: "、"))") }
+            if !summary.unchanged.isEmpty { lines.append("もう入っていた: \(summary.unchanged.joined(separator: "、"))") }
+            if scan.skipped > 0 { lines.append("\(scan.skipped)件はカウンター式などで取り込めませんでした。") }
+            importMessage = lines.joined(separator: "\n")
         } catch {
             errorMessage = error.localizedDescription
         }

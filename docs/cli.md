@@ -8,6 +8,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm add 名前 --category card\|identity` | クレジットカードか個人情報の項目を、空の欄つきで作る。値は `pm set` で入れる |
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
 | `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
+| `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
 | `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
 | `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |

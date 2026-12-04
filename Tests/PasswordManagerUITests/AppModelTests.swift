@@ -59,6 +59,35 @@ final class AppModelTests: XCTestCase {
         return model
     }
 
+    func testOneTimeCodesFromScannedQRCodes() async throws {
+        let model = await makeUnlockedModel()
+        let github = Item(category: .login, title: "GitHub", username: "dummy-user", password: "dummy-pass", urls: ["https://github.com"])
+        model.save(github)
+        let codes = [
+            "otpauth://totp/GitHub:dummy-user?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+            "otpauth://totp/Dummy%20Forum:dummy-someone?secret=KRSXG5CTMVRXEZLU",
+        ]
+
+        let picked = try await model.scanOneTimeCode(for: github, texts: codes)
+        XCTAssertEqual(picked.displayName, "GitHub")
+        let single = try await model.scanOneTimeCode(for: Item(category: .login, title: ""), texts: [codes[1]])
+        XCTAssertEqual(single.displayName, "Dummy Forum")
+        do {
+            _ = try await model.scanOneTimeCode(for: Item(category: .login, title: "Other"), texts: codes)
+            XCTFail("2つから選べないはず")
+        } catch {}
+        do {
+            _ = try await model.scanOneTimeCode(for: github, texts: [])
+            XCTFail("何もないはず")
+        } catch {}
+
+        await model.importOneTimeCodes(texts: codes)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertTrue(model.importMessage?.contains("既存の項目に入れた: GitHub") == true, model.importMessage ?? "")
+        XCTAssertNotNil(TOTPConfiguration(parsing: model.contents.item(id: github.id)?.totp ?? ""))
+        XCTAssertTrue(model.contents.items.contains { $0.title == "Dummy Forum" })
+    }
+
     func testOlderVaultAsksBeforeOpening() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .password, title: "A", password: "dummy-a"))

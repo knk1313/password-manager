@@ -243,6 +243,7 @@ struct ItemEditView: View {
     @State var tagsText: String
     @State var showGenerator = false
     @State var attachmentError: String?
+    @State var otpProblem: String?
     let isNew: Bool
 
     init(item: Item, isNew: Bool) {
@@ -320,6 +321,14 @@ struct ItemEditView: View {
                             .font(.body.monospaced())
                         if !draft.totp.isEmpty && TOTPConfiguration(parsing: draft.totp) == nil {
                             Text("読み取れない形です").font(.caption).foregroundStyle(.red)
+                        }
+                        HStack {
+                            Button("画面の QR コードを読む") { readOneTimeCode(texts: nil) }
+                                .help("サイトの設定画面に出ている QR コードを、画面から読み取る（初回は画面収録の許可が要る）")
+                            Button("コピーした画像から読む") { readOneTimeCode(texts: QRCodeReader.scanPasteboard()) }
+                        }
+                        if let otpProblem {
+                            Text(otpProblem).font(.caption).foregroundStyle(.red)
                         }
                     }
                 }
@@ -490,6 +499,21 @@ struct ItemEditView: View {
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+
+    func readOneTimeCode(texts: [String]?) {
+        otpProblem = nil
+        let current = draft
+        Task {
+            do {
+                let account = try await model.scanOneTimeCode(for: current, texts: texts)
+                draft.totp = account.uri
+                if draft.title.isEmpty { draft.title = account.displayName }
+                if draft.username.isEmpty && draft.category == .login { draft.username = account.name }
+            } catch {
+                otpProblem = error.localizedDescription
+            }
         }
     }
 

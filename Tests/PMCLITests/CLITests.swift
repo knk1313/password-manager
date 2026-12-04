@@ -597,6 +597,24 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("ls", answers: [newPassword]), 0)
     }
 
+    func testOneTimeCodesImportFromStandardInput() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "GitHub", "--username", "dummy-user", "--url", "https://github.com", answers: [pw], stdin: "dummy-pass"), 0, h.err)
+        let uris = [
+            "otpauth://totp/GitHub:dummy-user?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+            "otpauth://totp/Dummy%20Forum:dummy-someone?secret=KRSXG5CTMVRXEZLU",
+        ].joined(separator: "\n")
+        XCTAssertEqual(h.run("otp", "import", "--dry-run", stdin: uris), 0, h.err)
+        XCTAssertEqual(h.out, "GitHub\tdummy-user\nDummy Forum\tdummy-someone\n")
+        XCTAssertEqual(h.run("otp", "import", answers: [pw], stdin: uris), 0, h.err)
+        XCTAssertTrue(h.err.contains("既存の項目に入れた: GitHub"), h.err)
+        XCTAssertTrue(h.err.contains("新しく作った: Dummy Forum"), h.err)
+        XCTAssertEqual(h.run("get", "GitHub", "--field", "otp", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.trimmingCharacters(in: .newlines).count, 6)
+        XCTAssertEqual(h.run("otp", "import", "otpauth://totp/X?secret=JBSWY3DPEHPK3PXP"), 2)
+        XCTAssertEqual(h.run("otp", "import", stdin: "dummy text"), 1)
+    }
+
     func testCardsAndIdentitiesStartWithTemplateFields() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("add", "Dummy card", "--category", "card", answers: [pw]), 0, h.err)
