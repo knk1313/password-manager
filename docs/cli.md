@@ -1,6 +1,6 @@
 # pm のコマンド
 
-README で触れていないものも含めたコマンドの一覧。オプションまで含めた全体は `pm help` で出る。
+[terminal.md](terminal.md) で触れていないものを中心にした、主なコマンドの一覧。すべてのコマンドとオプションは `pm help` で出る。
 
 | コマンド | すること |
 |---|---|
@@ -9,7 +9,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm read pm://項目/フィールド` | 参照の値を出す |
 | `pm ref 項目 [フィールド]` | その項目の参照を `ラベル\t参照` で出す（値は出さない）。空白などは `%20` にする |
 | `pm agent-rules [--write [ファイル]]` | AI エージェント向けのルールを出す。`--write` で AGENTS.md か CLAUDE.md（なければ AGENTS.md）に書く |
-| `pm doctor` | エージェントに使わせる準備（アプリ・ルール・フック・.env）を確かめる |
+| `pm doctor` | エージェントに使わせる準備（エージェントの判別・アプリ・ルール・フック・.env）を確かめる |
 | `pm get 項目 --json [--reveal]` | 項目を `pm ls --json` と同じ形に、フィールドごとのラベル・参照を足した JSON で出す。値は `--reveal` のときだけ入れる |
 | `pm add 名前 --category card\|identity` | クレジットカードか個人情報の項目を、空の欄つきで作る。値は `pm set` で入れる |
 | `pm add 名前 --category db\|server\|wifi` | データベース・サーバー・Wi-Fi の項目を作る。パスワードを聞き、ホストなどの欄は `pm set` で入れる |
@@ -18,8 +18,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から）。`--section S` でセクションに。`--generate` でランダムな値（既定32文字）を作り、値は出さず参照を出す |
 | `pm rm 項目` | 最近削除した項目に移す（30日で消える。`--archive` でアーカイブに、`--permanent` で完全に消す） |
 | `pm folder` | フォルダの一覧を出す。`create 名前 [--no-autofill]`・`rename 名前 新しい名前`・`autofill 名前 on\|off`・`agents 名前 on\|off`・`rm 名前` で作る・変える・消す |
-| `pm mv 項目 フォルダ` | 項目を別のフォルダに移す。`pm add --folder F` で最初から入れ、`pm ls --folder F` で絞る |
-| `pm read pm://フォルダ/項目/フィールド` | フォルダ名を前に付けて項目を指す。同じ名前の項目が別のフォルダにあるときに使う |
+| `pm mv 項目 フォルダ` | 項目を別のフォルダに移す。`pm add --folder F` で最初から入れ、`pm ls --folder F` で絞る。同じ名前の項目は `pm://フォルダ/項目/フィールド` で指す |
 | `pm trash` | 最近削除した項目と、消えるまでの日数を出す（`restore 項目` で戻す、`empty` で全部消す） |
 | `pm history 項目` | 上書きしたトークンやパスワードの前の値を番号付きで出す（値は `--reveal` のときだけ。`--field F` で絞る。`restore 項目 番号` で戻す） |
 | `pm edit 項目 --title T --username U --url U` | タイトル・ユーザー名・URL を変える。`--add-url` `--remove-url` で1つずつ足す・外す |
@@ -30,7 +29,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ作る（`--dry-run` で確かめるだけ） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
 | `pm import-1pux FILE` | 1Password の 1PUX を取り込む。個人以外の保管庫は同名のフォルダに入れ、ワンタイムパスワード・履歴・セクション・2 MB までの書類も写す（`--dry-run` で確かめるだけ） |
-| `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
+| `pm export --format csv\|json [--out F]` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
 | `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |
 | `pm passwd` | マスターパスワードを変える |
 | `pm secret-key` | Secret Key を表示する |
