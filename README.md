@@ -71,7 +71,7 @@ pm init
 ```bash
 pm add GitHub --username knk1313 --url https://github.com   # パスワードを2回入力する
 pm add "Wi-Fi" --category password --generate                  # パスワードを作って保存する
-pm ls                                                          # 一覧（値は出さない）
+pm ls                                                          # 一覧（値は出さない）。'tag:work -type:api' のように絞れる
 pm get GitHub                                                  # パスワードを出す
 pm get GitHub --copy                                           # クリップボードに写し、90秒後に消す
 pm get GitHub --field otp                                      # ワンタイムパスワード

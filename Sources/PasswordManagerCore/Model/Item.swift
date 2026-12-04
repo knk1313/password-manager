@@ -235,10 +235,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     }
 
     public func matches(_ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { return true }
-        let haystacks = [title, username, signInWith?.account ?? ""] + urls + tags + customFields.map(\.label) + attachments.map(\.name)
-        return haystacks.contains { $0.localizedCaseInsensitiveContains(q) }
+        SearchQuery(query).matches(self)
     }
 
     public func value(forField name: String) -> String? {
