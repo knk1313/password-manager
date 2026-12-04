@@ -6,6 +6,7 @@ struct ItemDetailView: View {
     @EnvironmentObject var model: AppModel
     let item: Item
     @State var editing = false
+    @State var sharing = false
     @State var confirmingDelete = false
 
     var body: some View {
@@ -144,6 +145,14 @@ struct ItemDetailView: View {
                     .keyboardShortcut(.delete, modifiers: .command)
                     .help("削除（⌘⌫）")
                 } else {
+                    if ItemShare.canShare(item) {
+                        Button {
+                            sharing = true
+                        } label: {
+                            Label("共有ファイルを作る", systemImage: "square.and.arrow.up")
+                        }
+                        .help("合言葉で暗号化した共有ファイルを作る")
+                    }
                     Button {
                         editing = true
                     } label: {
@@ -163,6 +172,10 @@ struct ItemDetailView: View {
         }
         .sheet(isPresented: $editing) {
             ItemEditView(item: item, isNew: false)
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $sharing) {
+            ShareFileView(item: item)
                 .environmentObject(model)
         }
         .confirmationDialog("「\(item.title)」を完全に削除しますか？", isPresented: $confirmingDelete) {

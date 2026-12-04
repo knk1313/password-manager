@@ -778,6 +778,33 @@ public final class AppModel: ObservableObject {
     }
 
     @Published public var showingExport = false
+    @Published public var showingReceiveShare = false
+
+    public func makeShareFile(for id: UUID, days: Int, includeFiles: Bool) async throws -> (data: Data, passphrase: String) {
+        guard phase == .unlocked, let item = contents.item(id: id) else { throw ItemShareError.cannotShare }
+        let passphrase = ItemShare.newPassphrase()
+        let date = now()
+        let rounds = iterations
+        let data = try await Task.detached {
+            try ItemShare.make(item, passphrase: passphrase, days: days, includeFiles: includeFiles, now: date, iterations: rounds)
+        }.value
+        return (data, passphrase)
+    }
+
+    @discardableResult
+    public func receiveShare(_ data: Data, passphrase: String) async throws -> Item? {
+        guard phase == .unlocked else { return nil }
+        let date = now()
+        let shared = try await Task.detached {
+            try ItemShare.open(data, passphrase: passphrase, now: date)
+        }.value
+        guard phase == .unlocked else { return nil }
+        var item = ItemShare.received(shared, now: date)
+        item.folderID = selectedFolderID
+        save(item)
+        open(item.id)
+        return item
+    }
     @Published public var exportMessage: String?
 
     public func exportVault(format: ExportFormat, password: String) async throws -> VaultExportResult {

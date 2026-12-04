@@ -55,6 +55,10 @@ struct MainView: View {
         .sheet(item: $model.largeType) { request in
             LargeTypeView(request: request)
         }
+        .sheet(isPresented: $model.showingReceiveShare) {
+            ReceiveShareView()
+                .environmentObject(model)
+        }
         .safeAreaInset(edge: .bottom) {
             ErrorBanner()
                 .padding(.horizontal)

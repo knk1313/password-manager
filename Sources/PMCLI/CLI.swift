@@ -146,6 +146,9 @@ public struct CLI {
                                              パスワードを作って出す（--remember で作った履歴に残す）
       pm gen history [--reveal] | 番号 | rm 番号 | clear
                                              作ったパスワードの履歴（30日・50件まで）を出す、消す
+      pm share 項目 --out FILE [--days N] [--no-files]
+                                             項目を合言葉で暗号化したファイルにする（合言葉を出す。既定7日で開けなくなる）
+      pm share open FILE [--folder F]         共有ファイルを合言葉で開き、保管庫に入れる
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
@@ -204,6 +207,7 @@ public struct CLI {
             case "trash": try cmdTrash(rest)
             case "history": try cmdHistory(rest)
             case "duplicate", "dup": try cmdDuplicate(rest)
+            case "share": try cmdShare(rest)
             case "link": try cmdLink(rest)
             case "unlink": try cmdUnlink(rest)
             case "mv": try cmdMove(rest)
@@ -830,6 +834,48 @@ public struct CLI {
             env.writeErr("\(copy.title) を作った\n")
             env.writeOut(copy.id.uuidString.lowercased() + "\n")
         }
+    }
+
+    func cmdShare(_ args: [String]) throws {
+        if args.first == "open" { return try cmdShareOpen(Array(args.dropFirst())) }
+        let usage = "使い方: pm share 項目 --out ファイル.pmshare [--days N] [--no-files] [--force] | pm share open ファイル [--folder F]"
+        let parsed = try parseArguments(args, values: ["out", "days"], flags: ["no-files", "force"])
+        guard parsed.positionals.count == 1, let out = parsed.value("out") else { throw UsageError(message: usage) }
+        let days = try parsed.value("days").map { text -> Int in
+            guard let days = Int(text), ItemShare.dayRange.contains(days) else {
+                throw UsageError(message: "--days は\(ItemShare.dayRange.lowerBound)〜\(ItemShare.dayRange.upperBound)にする")
+            }
+            return days
+        } ?? ItemShare.defaultDays
+        let (session, _) = try unlock()
+        let item = try session.contents.find(parsed.positionals[0])
+        let passphrase = ItemShare.newPassphrase()
+        let now = env.now()
+        let data = try ItemShare.make(
+            item, passphrase: passphrase, days: days, includeFiles: !parsed.has("no-files"),
+            now: now, iterations: env.iterations
+        )
+        try env.writeNewFile(out, data, parsed.has("force"))
+        let expires = ItemShare.dateText(now.addingTimeInterval(TimeInterval(days) * 24 * 60 * 60))
+        env.writeErr("\(item.title) を \(out) に暗号化して書いた（\(expires) まで開ける）。合言葉はファイルとは別の手段で渡す\n")
+        env.writeOut(passphrase + "\n")
+    }
+
+    func cmdShareOpen(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["folder"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "使い方: pm share open ファイル [--folder F]") }
+        let data = try env.readData(parsed.positionals[0])
+        let passphrase = try env.prompt("合言葉: ")
+        let now = env.now()
+        let shared = try ItemShare.open(data, passphrase: passphrase, now: now)
+        let (session, _) = try unlock()
+        var item = ItemShare.received(shared, now: now)
+        try session.modify { contents in
+            item.folderID = try parsed.value("folder").map { try contents.resolveFolder($0) } ?? nil
+            contents.add(item)
+        }
+        env.writeErr("\(item.title) を保管庫に入れた（\(ItemShare.dateText(shared.sharedAt)) に共有されたもの）\n")
+        env.writeOut(item.id.uuidString.lowercased() + "\n")
     }
 
     func cmdHistory(_ args: [String]) throws {

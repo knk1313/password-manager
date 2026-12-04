@@ -808,6 +808,32 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("gen", "history", "9", answers: [pw]), 0)
     }
 
+    func testShareFileOpensWithThePassphraseOnly() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Shop", "--category", "password", answers: [pw], stdin: "dummy-shared-pass\n")
+        let file = h.directory.appendingPathComponent("dummy.pmshare").path
+        XCTAssertEqual(h.run("share", "Dummy Shop", "--out", file, "--days", "2", answers: [pw]), 0, h.err)
+        let passphrase = h.out.trimmingCharacters(in: .newlines)
+        XCTAssertEqual(passphrase.split(separator: "-").count, ItemShare.passphraseWords)
+        XCTAssertTrue(h.err.contains("別の手段"), h.err)
+        let data = try Data(contentsOf: URL(fileURLWithPath: file))
+        XCTAssertNil(data.range(of: Data("dummy-shared-pass".utf8)))
+        let permissions = try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertNotEqual(h.run("share", "Dummy Shop", "--out", file, answers: [pw]), 0)
+        h.dataFiles[file] = data
+
+        XCTAssertNotEqual(h.run("share", "open", file, answers: ["dummy-wrong-words"]), 0)
+        XCTAssertTrue(h.err.contains("合言葉が違う"), h.err)
+        XCTAssertEqual(h.run("share", "open", file, answers: [passphrase, pw]), 0, h.err)
+        let id = h.out.trimmingCharacters(in: .newlines)
+        h.run("get", id, answers: [pw])
+        XCTAssertEqual(h.out, "dummy-shared-pass")
+
+        XCTAssertNotEqual(h.run("share", "Dummy Shop", "--out", file, "--days", "99", "--force"), 0)
+        XCTAssertNotEqual(h.run("share", "Dummy Shop"), 0)
+    }
+
     func testWatchtowerUsesCachedLists() throws {
         let h = try initialized()
         h.run("add", "Dummy Shop", "--category", "login", "--url", "https://dummy-shop.test", answers: [pw], stdin: "dummy-Shop-Pass-7319-kettle\n")
