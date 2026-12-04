@@ -218,6 +218,8 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             }
         case .save:
             return AgentResponse(status: .error, message: "ログインの保存は Password Manager アプリが開いているときだけ")
+        case .store, .ask:
+            return AgentResponse(status: .error, message: "値の保存は Password Manager アプリが開いているときだけ")
         case .listForms:
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")
