@@ -121,7 +121,7 @@ public struct CLI {
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
-                                             C は login・password・api・note・ssh・document・card・identity・db・server・wifi（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
+                                             C は login・password・api・note・ssh・document・card・identity・db・server・wifi・bank・license・membership・id（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
                                              --sign-in-with google:メール で、パスワードでなく Google などでサインインするログインにする
                                              --folder F でフォルダに入れる（項目は pm://F/項目/フィールド でも指せる）
@@ -386,7 +386,11 @@ public struct CLI {
         case "db", "database": return .database
         case "server": return .server
         case "wifi", "wi-fi": return .wifi
-        default: throw UsageError(message: "--category は login・password・api・note・ssh・document・card・identity・db・server・wifi のどれか")
+        case "bank", "bankAccount": return .bankAccount
+        case "license", "softwareLicense": return .softwareLicense
+        case "membership": return .membership
+        case "id", "identityDocument": return .identityDocument
+        default: throw UsageError(message: "--category は login・password・api・note・ssh・document・card・identity・db・server・wifi・bank・license・membership・id のどれか")
         }
     }
 
@@ -424,7 +428,7 @@ public struct CLI {
                 throw UsageError(message: "長さは\(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound)にする")
             }
             password = PasswordGenerator.generate(GeneratorOptions(length: length))
-        } else if category == .secureNote || category == .document || ItemTemplate.isForm(category) || signInWith != nil {
+        } else if [ItemCategory.secureNote, .document, .bankAccount, .softwareLicense, .membership, .identityDocument].contains(category) || ItemTemplate.isForm(category) || signInWith != nil {
             password = ""
         } else {
             password = try readSecretValue(label: "パスワード")

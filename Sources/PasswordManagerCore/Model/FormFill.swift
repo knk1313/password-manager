@@ -50,11 +50,51 @@ public enum ItemTemplate {
                 TemplateField(label: networkName, autocomplete: "", concealed: false),
                 TemplateField(label: wifiSecurity, autocomplete: "", concealed: false),
             ]
+        case .bankAccount:
+            return [
+                TemplateField(label: bankName, autocomplete: "", concealed: false),
+                TemplateField(label: branchName, autocomplete: "", concealed: false),
+                TemplateField(label: accountType, autocomplete: "", concealed: false),
+                TemplateField(label: accountNumber, autocomplete: "", concealed: true),
+                TemplateField(label: accountHolder, autocomplete: "", concealed: false),
+            ]
+        case .softwareLicense:
+            return [
+                TemplateField(label: licenseKey, autocomplete: "", concealed: true),
+                TemplateField(label: licensedTo, autocomplete: "", concealed: false),
+                TemplateField(label: version, autocomplete: "", concealed: false),
+            ]
+        case .membership:
+            return [
+                TemplateField(label: organization, autocomplete: "", concealed: false),
+                TemplateField(label: memberNumber, autocomplete: "", concealed: false),
+            ]
+        case .identityDocument:
+            return [
+                TemplateField(label: documentKind, autocomplete: "", concealed: false),
+                TemplateField(label: fullName, autocomplete: "", concealed: false),
+                TemplateField(label: documentNumber, autocomplete: "", concealed: true),
+                TemplateField(label: documentExpiry, autocomplete: "", concealed: false),
+            ]
         default:
             return []
         }
     }
 
+    public static let bankName = "銀行名"
+    public static let branchName = "支店名"
+    public static let accountType = "口座種別"
+    public static let accountNumber = "口座番号"
+    public static let accountHolder = "口座名義"
+    public static let licenseKey = "ライセンスキー"
+    public static let licensedTo = "登録メール"
+    public static let version = "バージョン"
+    public static let organization = "団体名"
+    public static let memberNumber = "会員番号"
+    public static let documentKind = "書類の種類"
+    public static let fullName = "氏名"
+    public static let documentNumber = "番号"
+    public static let documentExpiry = "有効期限"
     public static let databaseKind = "種類"
     public static let host = "ホスト"
     public static let port = "ポート"
@@ -163,6 +203,20 @@ extension Item {
         case .wifi:
             let network = templateValue(ItemTemplate.networkName)
             return network.isEmpty ? nil : network
+        case .bankAccount:
+            let summary = [templateValue(ItemTemplate.bankName), templateValue(ItemTemplate.branchName)].filter { !$0.isEmpty }.joined(separator: " ")
+            guard !summary.isEmpty else { return nil }
+            let number = templateValue(ItemTemplate.accountNumber).filter { $0.isNumber }
+            return number.count >= 4 ? summary + " •••• " + String(number.suffix(4)) : summary
+        case .softwareLicense:
+            let summary = [templateValue(ItemTemplate.version), templateValue(ItemTemplate.licensedTo)].filter { !$0.isEmpty }.joined(separator: "・")
+            return summary.isEmpty ? nil : summary
+        case .membership:
+            let organization = templateValue(ItemTemplate.organization)
+            return organization.isEmpty ? nil : organization
+        case .identityDocument:
+            let kind = templateValue(ItemTemplate.documentKind)
+            return kind.isEmpty ? nil : kind
         default:
             return nil
         }

@@ -645,7 +645,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func checkBreaches() async {
-        let passwords = Array(Set(contents.activeItems.filter { $0.category != .sshKey }.map(\.password).filter { !$0.isEmpty }))
+        let passwords = Array(Set(contents.activeItems.filter { $0.category != .sshKey && !$0.category.usesPIN }.map(\.password).filter { !$0.isEmpty }))
         var found: Set<String> = []
         breachCheck = .running(done: 0, total: passwords.count)
         do {

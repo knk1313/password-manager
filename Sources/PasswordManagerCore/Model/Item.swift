@@ -12,6 +12,10 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     case database
     case server
     case wifi
+    case bankAccount
+    case softwareLicense
+    case membership
+    case identityDocument
 
     public var id: String { rawValue }
 
@@ -28,6 +32,10 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .database: return "データベース"
         case .server: return "サーバー"
         case .wifi: return "Wi-Fi"
+        case .bankAccount: return "銀行口座"
+        case .softwareLicense: return "ソフトウェアライセンス"
+        case .membership: return "会員証"
+        case .identityDocument: return "身分証"
         }
     }
 
@@ -44,6 +52,22 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .database: return "cylinder.split.1x2"
         case .server: return "server.rack"
         case .wifi: return "wifi"
+        case .bankAccount: return "building.columns"
+        case .softwareLicense: return "shippingbox"
+        case .membership: return "wallet.pass"
+        case .identityDocument: return "person.crop.rectangle"
+        }
+    }
+
+    public var usesPIN: Bool {
+        self == .bankAccount || self == .membership
+    }
+
+    public var passwordLabel: String {
+        switch self {
+        case .apiCredential: return "認証情報"
+        case .bankAccount, .membership: return "暗証番号"
+        default: return "パスワード"
         }
     }
 }
@@ -253,6 +277,9 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         expiresAt = edited.expiresAt
         if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {
             expiresAt = expiry.firstDayAfter
+        }
+        if category == .identityDocument, let expiry = Expiry.parse(templateValue(ItemTemplate.documentExpiry)) {
+            expiresAt = expiry
         }
         updatedAt = date
     }

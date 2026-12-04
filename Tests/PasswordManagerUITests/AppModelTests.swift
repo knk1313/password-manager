@@ -868,3 +868,13 @@ final class FakeTwoFactorFetcher: @unchecked Sendable {
         return data
     }
 }
+
+final class NotesTextTests: XCTestCase {
+    func testMarkdownKeepsLineBreaksAndOnlyWebLinks() {
+        let text = NotesText.attributed("**dummy** note\n[site](https://example.com) [run](file:///etc/hosts)")
+        XCTAssertEqual(String(text.characters), "dummy note\nsite run")
+        let links = text.runs.compactMap(\.link)
+        XCTAssertEqual(links, [URL(string: "https://example.com")!])
+        XCTAssertEqual(String(NotesText.attributed("dummy [unclosed").characters), "dummy [unclosed")
+    }
+}

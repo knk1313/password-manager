@@ -52,7 +52,7 @@ struct ItemDetailView: View {
                 }
                 if !item.notes.isEmpty {
                     GroupBox("メモ") {
-                        Text(item.notes)
+                        Text(NotesText.attributed(item.notes))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(4)
@@ -234,7 +234,7 @@ struct ItemDetailView: View {
                         FieldRow(label: "秘密鍵", value: item.password, concealed: true, monospaced: true)
                         Divider()
                     } else if !item.password.isEmpty {
-                        FieldRow(label: item.category == .apiCredential ? "認証情報" : "パスワード", value: item.password, concealed: true)
+                        FieldRow(label: item.category.passwordLabel, value: item.password, concealed: true)
                         StrengthMeter(password: item.password)
                             .padding(.bottom, 6)
                         Divider()
@@ -370,7 +370,7 @@ struct ItemEditView: View {
                     } else if draft.category != .secureNote && draft.category != .document && !ItemTemplate.isForm(draft.category)
                                 && draft.signInWith == nil {
                         HStack {
-                            RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
+                            RevealableField(title: draft.category.passwordLabel, text: $draft.password)
                             Button {
                                 showGenerator = true
                             } label: {
@@ -722,5 +722,20 @@ struct ValueHistorySection: View {
         } message: { _ in
             Text("いまの値は「以前の値」に残ります。")
         }
+    }
+}
+
+enum NotesText {
+    static func attributed(_ notes: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        guard var text = try? AttributedString(markdown: notes, options: options) else { return AttributedString(notes) }
+        for run in text.runs {
+            guard let link = run.link else { continue }
+            let scheme = link.scheme?.lowercased()
+            if scheme != "https" && scheme != "http" && scheme != "mailto" {
+                text[run.range].link = nil
+            }
+        }
+        return text
     }
 }
