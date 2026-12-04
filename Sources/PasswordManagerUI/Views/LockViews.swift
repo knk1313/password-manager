@@ -1,6 +1,8 @@
 import AppKit
 import PasswordManagerCore
+import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SetupView: View {
     @EnvironmentObject var model: AppModel
@@ -148,6 +150,7 @@ struct EmergencyKitView: View {
             Toggle("Secret Key を控えた", isOn: $confirmed)
             HStack {
                 Button("印刷…") { print() }
+                Button("PDF で保存…") { savePDF() }
                 Spacer()
                 Button("閉じる") { model.emergencyKit = nil }
                     .keyboardShortcut(.defaultAction)
@@ -158,24 +161,28 @@ struct EmergencyKitView: View {
         .frame(width: 520)
     }
 
+    var kit: EmergencyKit {
+        EmergencyKit(secretKey: key, vaultPath: model.vaultPath, createdAt: Date())
+    }
+
     func print() {
-        let text = """
-        Password Manager 緊急キット
+        guard let document = PDFDocument(data: kit.pdfData()),
+              let operation = document.printOperation(for: nil, scalingMode: .pageScaleToFit, autoRotate: true) else { return }
+        operation.run()
+    }
 
-        Secret Key:
-        \(key.formatted)
-
-        マスターパスワード:
-        ________________________________（手で書くか、覚えておく）
-
-        保管庫の場所:
-        \(model.vaultPath)
-
-        作った日: \(Date().formatted(date: .long, time: .omitted))
-        """
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 400))
-        view.string = text
-        view.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        NSPrintOperation(view: view).run()
+    func savePDF() {
+        let kit = kit
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = kit.fileName
+        panel.allowedContentTypes = [.pdf]
+        panel.message = "印刷したら、PDF は消すか、Mac とは別の安全な場所に移してください"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try kit.pdfData().write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            model.errorMessage = "PDF を保存できなかった（\(error.localizedDescription)）"
+        }
     }
 }

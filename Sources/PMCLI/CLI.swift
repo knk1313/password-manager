@@ -160,6 +160,7 @@ public struct CLI {
       pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
       pm passwd                              マスターパスワードを変える
       pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
+      pm emergency-kit [--out FILE.pdf] [--force]  緊急キットを出す（.pdf なら印刷用の PDF。Mac だけ）
       pm backup                              いまの保管庫のバックアップを作る（保存のたびに1日1回は自動で作る）
       pm backups                             バックアップの一覧
       pm restore 名前                         バックアップの中身に戻す（戻す前の状態もバックアップに残す）
@@ -219,6 +220,7 @@ public struct CLI {
             case "otp": try cmdOTP(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
+            case "emergency-kit": try cmdEmergencyKit(rest)
             case "backup": try cmdBackup(rest)
             case "backups": try cmdBackups(rest)
             case "restore": try cmdRestore(rest)
@@ -1427,6 +1429,32 @@ public struct CLI {
         guard parsed.positionals.isEmpty else { throw UsageError(message: "secret-key は引数を取らない") }
         let (_, key) = try unlock()
         env.writeOut(key.formatted + "\n")
+    }
+
+    func cmdEmergencyKit(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["out"], flags: ["force"])
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "使い方: pm emergency-kit [--out FILE.pdf] [--force]") }
+        let out = parsed.value("out")
+        if parsed.has("force") && out == nil { throw UsageError(message: "--force は --out と一緒に使う") }
+        if let out, !parsed.has("force"), FileManager.default.fileExists(atPath: out) {
+            throw UsageError(message: "\(out) はもうある（上書きするなら --force）")
+        }
+        let (_, key) = try unlock()
+        let kit = EmergencyKit(secretKey: key, vaultPath: env.store.url.path, createdAt: env.now())
+        guard let out else {
+            env.writeOut(kit.text)
+            return
+        }
+        if out.lowercased().hasSuffix(".pdf") {
+            #if canImport(CoreText)
+            try env.writeNewFile(out, kit.pdfData(), parsed.has("force"))
+            #else
+            throw UsageError(message: "PDF は Mac でだけ作れる。拡張子を .txt にすると文字で書く")
+            #endif
+        } else {
+            try env.writeNewFile(out, Data(kit.text.utf8), parsed.has("force"))
+        }
+        env.writeErr("緊急キットを書いた: \(out)\n印刷したら、ファイルは消すか Mac とは別の安全な場所に移す\n")
     }
 
     func cmdBackup(_ args: [String]) throws {

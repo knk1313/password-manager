@@ -717,6 +717,28 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("add", "Dummy X", "--category", "passport", answers: [pw]), 2)
     }
 
+    func testEmergencyKitWritesTheSecretKey() throws {
+        let h = try initialized()
+        let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))
+        XCTAssertEqual(h.run("emergency-kit", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains(key.formatted), h.out)
+        XCTAssertTrue(h.out.contains(h.store.url.path))
+        XCTAssertNotEqual(h.run("emergency-kit", "--force"), 0)
+
+        let text = h.directory.appendingPathComponent("kit.txt").path
+        XCTAssertEqual(h.run("emergency-kit", "--out", text, answers: [pw]), 0, h.err)
+        XCTAssertTrue(try String(contentsOfFile: text, encoding: .utf8).contains(key.formatted))
+        XCTAssertNotEqual(h.run("emergency-kit", "--out", text, answers: [pw]), 0)
+
+        let pdf = h.directory.appendingPathComponent("kit.pdf").path
+        #if canImport(CoreText)
+        XCTAssertEqual(h.run("emergency-kit", "--out", pdf, answers: [pw]), 0, h.err)
+        XCTAssertTrue(try Data(contentsOf: URL(fileURLWithPath: pdf)).starts(with: Data("%PDF".utf8)))
+        #else
+        XCTAssertNotEqual(h.run("emergency-kit", "--out", pdf, answers: [pw]), 0)
+        #endif
+    }
+
     func testLinkShowsAndRemovesRelatedItems() throws {
         let h = try initialized()
         h.run("add", "Dummy Server", "--category", "server", answers: [pw], stdin: "dummy-server-pass")
