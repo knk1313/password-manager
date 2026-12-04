@@ -42,7 +42,7 @@ public enum URLMatcher {
     }
 
     public static func items(in contents: VaultContents, for pageURL: String) -> [Item] {
-        contents.activeItems
+        contents.browserItems
             .filter { matches($0, pageURL: pageURL) }
             .sorted {
                 if $0.favorite != $1.favorite { return $0.favorite }

@@ -48,7 +48,7 @@ struct MainView: View {
             }
         }
         .sheet(item: $newCategory) { category in
-            ItemEditView(item: Item(category: category, title: ""), isNew: true)
+            ItemEditView(item: Item(category: category, title: "", folderID: model.selectedFolderID), isNew: true)
                 .environmentObject(model)
         }
         .safeAreaInset(edge: .bottom) {
@@ -78,6 +78,7 @@ struct SidebarView: View {
                         .tag(SidebarSelection.category(category))
                 }
             }
+            FolderSection()
             if !model.contents.allTags.isEmpty {
                 Section("タグ") {
                     ForEach(model.contents.allTags, id: \.self) { tag in
@@ -187,8 +188,83 @@ struct ItemContextMenu: View {
             Button("削除", role: .destructive) { model.moveToTrash(item.id) }
         } else {
             Button(item.favorite ? "お気に入りから外す" : "お気に入りにする") { model.toggleFavorite(item.id) }
+            if !model.contents.folders.isEmpty {
+                Menu("フォルダに移す") {
+                    let current = model.contents.normalizedFolderID(item.folderID)
+                    Button(Folder.personalName) { model.moveItem(item.id, toFolder: nil) }
+                        .disabled(current == nil)
+                    ForEach(model.contents.sortedFolders) { folder in
+                        Button(folder.name) { model.moveItem(item.id, toFolder: folder.id) }
+                            .disabled(current == folder.id)
+                    }
+                }
+            }
             Button("アーカイブに移す") { model.setArchived(item.id, true) }
             Button("削除", role: .destructive) { model.moveToTrash(item.id) }
+        }
+    }
+}
+
+struct FolderSection: View {
+    @EnvironmentObject var model: AppModel
+    @State var creating = false
+    @State var renaming: Folder?
+    @State var name = ""
+
+    var body: some View {
+        Section {
+            if !model.contents.folders.isEmpty {
+                Label(Folder.personalName, systemImage: "person")
+                    .badge(model.contents.items(inFolder: nil).count)
+                    .tag(SidebarSelection.folder(nil))
+                ForEach(model.contents.sortedFolders) { folder in
+                    Label(folder.name, systemImage: folder.autofill ? "folder" : "folder.badge.minus")
+                        .badge(model.contents.items(inFolder: folder.id).count)
+                        .tag(SidebarSelection.folder(folder.id))
+                        .help(folder.autofill ? folder.name : "\(folder.name)（Chrome には出さない）")
+                        .contextMenu {
+                            Button("名前を変える…") {
+                                name = folder.name
+                                renaming = folder
+                            }
+                            Toggle("Chrome の自動入力に出す", isOn: Binding(
+                                get: { folder.autofill },
+                                set: { model.setFolderAutofill(folder.id, $0) }
+                            ))
+                            Divider()
+                            Button("フォルダを削除", role: .destructive) { model.deleteFolder(folder.id) }
+                                .disabled(!model.contents.items(inFolder: folder.id).isEmpty || model.contents.archivedItems.contains { $0.folderID == folder.id })
+                        }
+                }
+            }
+        } header: {
+            HStack {
+                Text("フォルダ")
+                Spacer()
+                Button {
+                    name = ""
+                    creating = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("新しいフォルダ")
+            }
+        }
+        .alert("新しいフォルダ", isPresented: $creating) {
+            TextField("名前", text: $name)
+            Button("作る") { model.createFolder(named: name) }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("仕事やプロジェクトごとに項目を分ける。CLI では pm://フォルダ/項目/フィールド で指せる。")
+        }
+        .alert("フォルダの名前を変える", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("名前", text: $name)
+            Button("変える") {
+                if let folder = renaming { model.renameFolder(folder.id, to: name) }
+                renaming = nil
+            }
+            Button("キャンセル", role: .cancel) { renaming = nil }
         }
     }
 }

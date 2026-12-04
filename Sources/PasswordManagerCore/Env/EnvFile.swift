@@ -147,7 +147,7 @@ public enum ReferenceError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .malformed(let ref): return "参照の形が違う: \(ref)（pm://項目/フィールド）"
+        case .malformed(let ref): return "参照の形が違う: \(ref)（pm://項目/フィールド か pm://フォルダ/項目/フィールド）"
         case .fieldNotFound(let ref): return "参照先のフィールドがない: \(ref)"
         }
     }

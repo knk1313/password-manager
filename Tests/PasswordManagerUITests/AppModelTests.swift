@@ -498,6 +498,31 @@ final class AppModelAgentTests: XCTestCase {
         return model
     }
 
+    func testFoldersFilterSidebarAndMoveItems() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        XCTAssertTrue(model.createFolder(named: "Work"))
+        XCTAssertFalse(model.createFolder(named: "work"))
+        let work = try XCTUnwrap(model.contents.folder(named: "Work"))
+        XCTAssertEqual(model.sidebar, .folder(work.id))
+        XCTAssertEqual(model.selectedFolderID, work.id)
+        XCTAssertTrue(model.visibleItems.isEmpty)
+
+        model.moveItem(tokens.id, toFolder: work.id)
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Tokens"])
+        model.sidebar = .folder(nil)
+        XCTAssertTrue(model.visibleItems.isEmpty)
+
+        XCTAssertTrue(model.renameFolder(work.id, to: "Job"))
+        model.deleteFolder(work.id)
+        XCTAssertNotNil(model.contents.folder(id: work.id))
+        model.moveItem(tokens.id, toFolder: nil)
+        model.sidebar = .folder(work.id)
+        model.deleteFolder(work.id)
+        XCTAssertTrue(model.contents.folders.isEmpty)
+        XCTAssertEqual(model.sidebar, .all)
+    }
+
     func testTrashRestoresAndPurgesAfterThirtyDays() async throws {
         let model = await makeModel()
         let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })

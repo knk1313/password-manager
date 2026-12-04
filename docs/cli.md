@@ -10,6 +10,9 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm read pm://DB/connection-url` | データベースの項目から `postgres://ユーザー:パスワード@ホスト:ポート/名前` の形の接続URLを作って出す。`.env` の `DATABASE_URL` にそのまま使える |
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
 | `pm rm 項目` | 最近削除した項目に移す（30日で消える。`--archive` でアーカイブに、`--permanent` で完全に消す） |
+| `pm folder` | フォルダの一覧を出す。`create 名前 [--no-autofill]`・`rename 名前 新しい名前`・`autofill 名前 on\|off`・`rm 名前` で作る・変える・消す |
+| `pm mv 項目 フォルダ` | 項目を別のフォルダに移す。`pm add --folder F` で最初から入れ、`pm ls --folder F` で絞る |
+| `pm read pm://フォルダ/項目/フィールド` | フォルダ名を前に付けて項目を指す。同じ名前の項目が別のフォルダにあるときに使う |
 | `pm trash` | 最近削除した項目と、消えるまでの日数を出す（`restore 項目` で戻す、`empty` で全部消す） |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |

@@ -300,7 +300,7 @@ extension VaultContents {
     public func passkeyItems(for request: PasskeyRequest, pageURL: String) throws -> [Item] {
         let (_, rpID) = try WebAuthn.relyingParty(request.rpID, pageURL: pageURL)
         let allowed = Set(request.allowCredentials ?? [])
-        return activeItems
+        return browserItems
             .filter { item in
                 guard let passkey = item.passkey, passkey.rpID == rpID else { return false }
                 return allowed.isEmpty || allowed.contains(passkey.credentialIDText)

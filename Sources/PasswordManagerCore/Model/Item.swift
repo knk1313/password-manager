@@ -94,6 +94,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var signInWith: SignInWith?
     public var passkey: Passkey?
     public var deletedAt: Date?
+    public var folderID: UUID?
 
     public static let maxHistory = 20
 
@@ -118,7 +119,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         attachments: [Attachment] = [],
         signInWith: SignInWith? = nil,
         passkey: Passkey? = nil,
-        deletedAt: Date? = nil
+        deletedAt: Date? = nil,
+        folderID: UUID? = nil
     ) {
         self.id = id
         self.category = category
@@ -141,6 +143,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.signInWith = signInWith
         self.passkey = passkey
         self.deletedAt = deletedAt
+        self.folderID = folderID
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +169,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         signInWith = try container.decodeIfPresent(SignInWith.self, forKey: .signInWith)
         passkey = try container.decodeIfPresent(Passkey.self, forKey: .passkey)
         deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
+        folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -239,6 +243,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         favorite = edited.favorite
         attachments = edited.attachments
         passkey = edited.passkey
+        folderID = edited.folderID
         signInWith = edited.signInWith.flatMap { $0.account.isEmpty && $0.provider == .other ? nil : $0 }
         expiresAt = edited.expiresAt
         if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {
@@ -252,11 +257,13 @@ public struct VaultContents: Codable, Equatable, Sendable {
     public var items: [Item]
     public var revision: Int
     public var envMounts: [EnvMount]
+    public var folders: [Folder]
 
-    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = []) {
+    public init(items: [Item] = [], revision: Int = 0, envMounts: [EnvMount] = [], folders: [Folder] = []) {
         self.items = items
         self.revision = revision
         self.envMounts = envMounts
+        self.folders = folders
     }
 
     public init(from decoder: Decoder) throws {
@@ -264,6 +271,7 @@ public struct VaultContents: Codable, Equatable, Sendable {
         items = try container.decode([Item].self, forKey: .items)
         revision = try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
         envMounts = try container.decodeIfPresent([EnvMount].self, forKey: .envMounts) ?? []
+        folders = try container.decodeIfPresent([Folder].self, forKey: .folders) ?? []
     }
 
     public static let trashRetention: TimeInterval = 30 * 24 * 60 * 60
@@ -390,27 +398,23 @@ public struct VaultContents: Codable, Equatable, Sendable {
     }
 
     public func findInTrash(_ reference: String) throws -> Item {
-        let trashed = deletedItems
-        if let uuid = UUID(uuidString: reference), let item = trashed.first(where: { $0.id == uuid }) {
-            return item
-        }
-        let matches = trashed.filter { $0.title.caseInsensitiveCompare(reference) == .orderedSame }
-        if matches.count > 1 {
-            throw VaultError.ambiguousItem(reference, matches.map(\.id.uuidString))
-        }
-        guard let item = matches.first else {
-            throw VaultError.itemNotFound(reference)
-        }
-        return item
+        try lookup(reference, in: deletedItems)
     }
 
     public func find(_ reference: String) throws -> Item {
-        if let uuid = UUID(uuidString: reference), let item = activeItems.first(where: { $0.id == uuid }) {
+        try lookup(reference, in: activeItems)
+    }
+
+    func lookup(_ reference: String, in pool: [Item]) throws -> Item {
+        if let uuid = UUID(uuidString: reference), let item = pool.first(where: { $0.id == uuid }) {
             return item
         }
-        let matches = activeItems.filter { $0.title.caseInsensitiveCompare(reference) == .orderedSame }
+        var matches = pool.filter { $0.title.caseInsensitiveCompare(reference) == .orderedSame }
+        if matches.isEmpty, let path = folderPath(reference) {
+            matches = pool.filter { normalizedFolderID($0.folderID) == path.folderID && $0.title.caseInsensitiveCompare(path.title) == .orderedSame }
+        }
         if matches.count > 1 {
-            throw VaultError.ambiguousItem(reference, matches.map(\.id.uuidString))
+            throw VaultError.ambiguousItem(reference, matches.map { folders.isEmpty ? $0.id.uuidString : "\(folderName(of: $0))/\($0.title) \($0.id.uuidString)" })
         }
         guard let item = matches.first else {
             throw VaultError.itemNotFound(reference)
