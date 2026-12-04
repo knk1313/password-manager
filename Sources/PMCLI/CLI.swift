@@ -182,6 +182,7 @@ public struct CLI {
       pm backups                             バックアップの一覧
       pm restore 名前                         バックアップの中身に戻す（戻す前の状態もバックアップに残す）
       pm accept-older                        前に開いたものより古い保管庫を、自分で戻したものとして使う
+      pm completion zsh|bash|fish            シェルの補完を出す（docs/cli.md）
       pm version
 
     保管庫の場所: $PM_VAULT、なければ pm vault move で移した場所（最初は \(VaultStore.supportDirectory().appendingPathComponent(VaultStore.fileName).path)）
@@ -250,6 +251,7 @@ public struct CLI {
             case "backups": try cmdBackups(rest)
             case "restore": try cmdRestore(rest)
             case "accept-older": try cmdAcceptOlder(rest)
+            case "completion": try cmdCompletion(rest)
             default:
                 throw UsageError(message: "知らないコマンド: \(command)（pm help で一覧）")
             }

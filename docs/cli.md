@@ -48,6 +48,11 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm env mount .env [--item 名前]` / `unmount` / `ls` | `.env` を名前付きパイプにして、アプリが値を渡す。[env.md](env.md) |
 | `pm scan [DIR...] [--vault]` | `.env` と `.npmrc` に平文で残ったトークンを探す。値は先頭の数文字だけ出す |
 | `pm plugin list` / `pm plugin clear 名前` | シェルプラグインの一覧を出す / 外す。[plugins.md](plugins.md) |
+| `pm completion zsh\|bash\|fish` | シェルの補完を出す。コマンド・サブコマンド・オプションを補い、項目名は補わない（保管庫を開かない） |
+
+## シェルの補完
+
+zsh は `~/.zshrc` の `compinit` のあとに `eval "$(pm completion zsh)"`、bash は `~/.bashrc` に `eval "$(pm completion bash)"` を足す。fish は `pm completion fish > ~/.config/fish/completions/pm.fish` で入れる。
 
 ## pm scan が見るもの
 
