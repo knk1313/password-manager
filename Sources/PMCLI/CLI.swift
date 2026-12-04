@@ -129,6 +129,8 @@ public struct CLI {
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
                                              --sign-in-with google:メール で、パスワードでなく Google などでサインインするログインにする
                                              --folder F でフォルダに入れる（項目は pm://F/項目/フィールド でも指せる）
+      pm edit 項目 [--title T] [--username U] [--url U]... [--add-url U]... [--remove-url U]...
+                                             タイトル・ユーザー名・URL を変える（--url は全部置き換える）
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
       pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
@@ -220,6 +222,7 @@ public struct CLI {
             case "trash": try cmdTrash(rest)
             case "history": try cmdHistory(rest)
             case "versions": try cmdVersions(rest)
+            case "edit": try cmdEdit(rest)
             case "duplicate", "dup": try cmdDuplicate(rest)
             case "share": try cmdShare(rest)
             case "link": try cmdLink(rest)
@@ -643,6 +646,61 @@ public struct CLI {
         if category == .sshKey, let key = try? SSHKey(parsing: password) {
             env.writeOut(key.authorizedKey + "\n")
         }
+    }
+
+    func cmdEdit(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["title", "username", "url", "add-url", "remove-url"])
+        guard parsed.positionals.count == 1 else {
+            throw UsageError(message: "使い方: pm edit 項目 [--title T] [--username U] [--url U]... [--add-url U]... [--remove-url U]...")
+        }
+        let title = parsed.value("title")?.trimmingCharacters(in: .whitespaces)
+        let username = parsed.value("username")
+        let replacing = parsed.all("url")
+        let adding = parsed.all("add-url")
+        let removing = parsed.all("remove-url")
+        guard title != nil || username != nil || !replacing.isEmpty || !adding.isEmpty || !removing.isEmpty else {
+            throw UsageError(message: "変えるものを --title・--username・--url・--add-url・--remove-url で書く")
+        }
+        guard replacing.isEmpty || (adding.isEmpty && removing.isEmpty) else {
+            throw UsageError(message: "--url は URL を全部置き換える。--add-url・--remove-url とは一緒に使えない")
+        }
+        if let title, title.isEmpty { throw UsageError(message: "タイトルが空") }
+        let (session, _) = try unlock()
+        var changed: [String] = []
+        var result: Item?
+        try session.modify { contents in
+            var item = try contents.find(parsed.positionals[0])
+            if let title, title != item.title {
+                let folderID = contents.normalizedFolderID(item.folderID)
+                if contents.items(inFolder: folderID).contains(where: { $0.id != item.id && $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
+                    throw UsageError(message: "同じフォルダに \(title) がもうある")
+                }
+                item.title = title
+                changed.append("タイトル")
+            }
+            if let username, username != item.username {
+                item.username = username
+                changed.append("ユーザー名")
+            }
+            var urls = replacing.isEmpty ? item.urls : replacing
+            for url in removing {
+                guard urls.contains(url) else { throw UsageError(message: "\(item.title) に URL \(url) はない") }
+                urls.removeAll { $0 == url }
+            }
+            for url in adding where !urls.contains(url) { urls.append(url) }
+            if urls != item.urls {
+                item.urls = urls
+                changed.append("URL")
+            }
+            guard !changed.isEmpty else { return }
+            try contents.update(item, at: env.now())
+            result = contents.item(id: item.id)
+        }
+        guard let result else {
+            env.writeErr("変わったところはない\n")
+            return
+        }
+        env.writeErr("\(result.title) の\(changed.joined(separator: "・"))を変えた（前の内容は pm versions \(result.title) で戻せる）\n")
     }
 
     func cmdSet(_ args: [String]) throws {

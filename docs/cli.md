@@ -4,7 +4,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 
 | コマンド | すること |
 |---|---|
-| `pm ls --category C --tag T --favorite` | 種類・タグ・お気に入りで絞る。`--category` と `--tag` は重ねて書ける（種類はどれか、タグは全部）。`--json` で id・タイトル・種類・ユーザー名・フォルダ・タグ・URL・更新日時を JSON で出す（値は出さない） |
+| `pm ls --category C --tag T --favorite` | 種類・タグ・お気に入りで絞る。`--category` と `--tag` は重ねて書ける（種類はどれか、タグは全部）。`--json` で JSON で出す（値は出さない） |
 | `pm tag 項目 [--add T] [--remove T]` | タグを付ける・外す。何も付けなければいまのタグを出す |
 | `pm read pm://項目/フィールド` | 参照の値を出す |
 | `pm ref 項目 [フィールド]` | その項目の参照を `ラベル\t参照` で出す（値は出さない）。同じタイトルがあればフォルダ付き、それでも決まらなければ id で書く。日本語のタイトルはそのまま、空白などは `%20` にする |
@@ -20,8 +20,9 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm read pm://フォルダ/項目/フィールド` | フォルダ名を前に付けて項目を指す。同じ名前の項目が別のフォルダにあるときに使う |
 | `pm trash` | 最近削除した項目と、消えるまでの日数を出す（`restore 項目` で戻す、`empty` で全部消す） |
 | `pm history 項目` | 上書きしたトークンやパスワードの前の値を番号付きで出す（値は `--reveal` のときだけ。`--field F` で絞る。`restore 項目 番号` で戻す） |
+| `pm edit 項目 --title T --username U --url U` | タイトル・ユーザー名・URL を変える。`--add-url` `--remove-url` で1つずつ足す・外す |
 | `pm versions 項目` | タイトル・URL・メモなどの以前の内容を出す。`restore 項目 番号` で戻す |
-| `pm duplicate 項目` | 項目を同じフォルダに複製する（`--title T` でタイトルを決める。パスキー・履歴・お気に入り・つながりは写さない。`dup` でも同じ） |
+| `pm duplicate 項目` | 項目を同じフォルダに複製する（`--title T` でタイトルを決める。パスキー・履歴・つながりは写さない） |
 | `pm link 項目 [つなぐ項目]` | 2つの項目を両方向につなぐ。1つだけ渡すとつながっている項目を `タイトル\t種類\tid` で出す |
 | `pm unlink 項目 つないだ項目` | つながりを外す |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
@@ -35,7 +36,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm vault` | 保管庫の場所を出す。`pm vault move フォルダ` で iCloud Drive などに移し、別の Mac では `pm vault use ファイル` で指す。[sync.md](sync.md) |
-| `pm watchtower [--score]` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。`--score` は 1000点満点のスコアを `点\t評価\t数えた件数` で出す。2段階認証と漏えいしたサイトは、アプリで取った一覧を使う（ネットには出ない） |
+| `pm watchtower [--score]` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。`--score` は 1000点満点のスコアを `点\t評価\t数えた件数` で出す。2段階認証と漏えいは、アプリで取った一覧を使う |
 | `pm watchtower ignore 項目 問題...` | その項目のその警告を出さない（直せない PIN の弱さなど）。問題は `weak`・`reused`・`http`・`compromised`・`breached-site`・`2fa`・`expired`・`expiring`。`unignore 項目 [問題...]` で戻し、`pm watchtower --ignored` で一覧を出す |
 | `pm autofill 項目 [anywhere\|host\|never]` | Chrome で入力する範囲を出す・変える。`host` はそのホストだけ（サブドメインに出さない）、`never` は一覧にも出さない |
 | `pm gen --rules "決まり" [--length N]` | サイトの決まり（Apple の `passwordrules` の書き方）に合うパスワードを作る。`required`・`allowed`・`minlength`・`maxlength`・`max-consecutive` を読む |
