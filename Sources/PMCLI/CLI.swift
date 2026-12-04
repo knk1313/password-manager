@@ -137,6 +137,7 @@ public struct CLI {
       pm history 項目 [--field F] [--reveal]   上書きしたパスワード・トークンなどの前の値を出す（--reveal で値も出す）
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
+      pm autofill 項目 [anywhere|host|never]   Chrome で入力する範囲を出す・変える（サイト全体・そのホストだけ・入力しない）
       pm watchtower [--ignored]                弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す
       pm watchtower ignore 項目 問題... | unignore 項目 [問題...]
                                              項目の警告を無視する / 戻す（問題は weak・reused・http・2fa など）
@@ -218,6 +219,7 @@ public struct CLI {
             case "attach": try cmdAttach(rest)
             case "inject": try cmdInject(rest)
             case "expire": try cmdExpire(rest)
+            case "autofill": try cmdAutofill(rest)
             case "expiring": try cmdExpiring(rest)
             case "watchtower": try cmdWatchtower(rest)
             case "detach": try cmdDetach(rest)
@@ -543,6 +545,35 @@ public struct CLI {
     static func expiryDate(_ text: String) throws -> Date {
         guard let date = Expiry.parse(text) else { throw UsageError(message: "日付は YYYY-MM-DD で書く: \(text)") }
         return date
+    }
+
+    func cmdAutofill(_ args: [String]) throws {
+        let choices = AutofillBehavior.allCases.map(\.rawValue).joined(separator: "・")
+        let parsed = try parseArguments(args)
+        guard (1...2).contains(parsed.positionals.count) else {
+            throw UsageError(message: "pm autofill 項目 [\(choices)]")
+        }
+        var behavior: AutofillBehavior?
+        if parsed.positionals.count == 2 {
+            guard let picked = AutofillBehavior(rawValue: parsed.positionals[1].lowercased()) else {
+                throw UsageError(message: "入力する範囲は \(choices) のどれか: \(parsed.positionals[1])")
+            }
+            behavior = picked
+        }
+        let (session, _) = try unlock()
+        guard let behavior else {
+            let item = try session.contents.find(parsed.positionals[0])
+            env.writeOut("\(item.autofill.rawValue)\t\(item.autofill.label)\n")
+            return
+        }
+        var title = parsed.positionals[0]
+        try session.modify { contents in
+            var item = try contents.find(parsed.positionals[0])
+            title = item.title
+            item.autofill = behavior
+            try contents.update(item, at: env.now())
+        }
+        env.writeErr("\(title) は「\(behavior.label)」にした\n")
     }
 
     func cmdExpire(_ args: [String]) throws {

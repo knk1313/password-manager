@@ -57,7 +57,7 @@ extension VaultContents {
         guard user.count <= VaultContents.maxSavedLength, password.count <= VaultContents.maxSavedLength else {
             throw SaveLoginError.tooLong
         }
-        let existing = URLMatcher.items(in: self, for: pageURL).filter {
+        let existing = URLMatcher.items(in: self, for: pageURL, forFilling: false).filter {
             $0.category == .login && $0.username.caseInsensitiveCompare(user) == .orderedSame
         }
         if var item = existing.first {

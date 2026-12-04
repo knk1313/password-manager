@@ -342,6 +342,9 @@ struct ItemDetailView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("作成: \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
             Text("更新: \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+            if !item.urls.isEmpty && item.autofill != .anywhere {
+                Text("Chrome での入力: \(item.autofill.shortLabel)")
+            }
             if let expiry = item.expiresAt {
                 Text("期限: \(Expiry.describe(expiry, at: Date()))")
                     .foregroundStyle(Expiry.status(of: expiry, at: Date()) == .valid ? Color.secondary : Color.orange)
@@ -455,6 +458,11 @@ struct ItemEditView: View {
                             }
                         }
                         Button("URL を足す") { draft.urls.append("") }
+                        Picker("Chrome での入力", selection: $draft.autofill) {
+                            ForEach(AutofillBehavior.allCases, id: \.self) { behavior in
+                                Text(behavior.label).tag(behavior)
+                            }
+                        }
                     }
                     Section("ワンタイムパスワード") {
                         TextField("otpauth:// の URI か、設定用の鍵", text: $draft.totp)
