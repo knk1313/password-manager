@@ -166,6 +166,7 @@ struct QuickAccessView: View {
                     Text("↩ パスワード").foregroundStyle(.secondary)
                     Text("⇧↩ ユーザー名").foregroundStyle(.secondary)
                     Text("⌥↩ ワンタイム").foregroundStyle(.secondary)
+                    Text("⌃↩ サイトを開く").foregroundStyle(.secondary)
                     if let targetName {
                         Text("⌘↩ \(targetName) に入力").foregroundStyle(.secondary)
                     }
@@ -190,6 +191,8 @@ struct QuickAccessView: View {
             copy(\.username, label: "ユーザー名")
         } else if flags.contains(.option) {
             copyOneTimeCode()
+        } else if flags.contains(.control) {
+            openSite()
         } else {
             copyPassword()
         }
@@ -225,6 +228,18 @@ struct QuickAccessView: View {
         }
         model.copy(value, from: item.id)
         finish("\(item.title) の\(label)をコピーした")
+    }
+
+    func openSite() {
+        guard let item = current,
+              let url = item.urls.lazy.compactMap({ URL(string: $0) }).first(where: { ["https", "http"].contains($0.scheme?.lowercased() ?? "") })
+        else {
+            copiedMessage = "開ける URL がありません"
+            return
+        }
+        model.markUsed(item.id)
+        close()
+        NSWorkspace.shared.open(url)
     }
 
     func copyOneTimeCode() {
