@@ -9,17 +9,6 @@ public struct StoredField: Equatable, Sendable {
 extension Item {
     public static let builtInFields: Set<String> = ["password", "credential", "username", "notes", "note", "url", "website", "otp", "totp"]
 
-    public func value(forField field: String) -> String? {
-        switch field.lowercased() {
-        case "password", "credential": return password
-        case "username": return username
-        case "notes", "note": return notes
-        case "url", "website": return urls.first
-        case "otp", "totp": return totp
-        default: return customFields.first { $0.label.caseInsensitiveCompare(field) == .orderedSame }?.value
-        }
-    }
-
     public mutating func setValue(_ value: String, forField field: String) {
         switch field.lowercased() {
         case "password", "credential": password = value
@@ -53,7 +42,7 @@ extension VaultContents {
             add(item)
             created = true
         }
-        let old = item.value(forField: field) ?? ""
+        let old = ["otp", "totp"].contains(field.lowercased()) ? item.totp : item.value(forField: field) ?? ""
         item.setValue(value, forField: field)
         if let section, let index = item.customFields.firstIndex(where: { $0.label.caseInsensitiveCompare(field) == .orderedSame }) {
             item.customFields[index].section = section
