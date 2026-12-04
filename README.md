@@ -103,6 +103,15 @@ pm run --env-file .env -- npm run dev
 pbpaste | pm set myapp GITHUB_TOKEN --create
 ```
 
+### gh や aws にトークンを渡す
+
+```bash
+pm plugin init gh --item GitHub
+echo 'eval "$(pm plugin aliases)"' >> ~/.zshrc
+```
+
+`gh` を打つと、保管庫のトークンを `GH_TOKEN` で渡して動かす。対応する CLI と仕組みは [docs/plugins.md](docs/plugins.md)。
+
 ### 設定ファイルに埋め込む
 
 `.env` 以外の設定ファイルは、`{{ pm://項目/フィールド }}` を書いたひな形を作り、`pm inject` で値を入れる。ひな形は Git に入れてよい。書き出したファイルは本人だけが読める（0600）。`{{ }}` の中が `pm://` でなければそのまま残す。

@@ -597,6 +597,65 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("ls", answers: [newPassword]), 0)
     }
 
+    func testShellPluginsPassTokensToKnownCLIs() throws {
+        let h = try initialized()
+        let configURL = h.directory.appendingPathComponent("plugins.json")
+        XCTAssertEqual(h.run("set", "GitHub", "password", "--create", answers: [pw], stdin: "dummy-gh-plugin"), 0, h.err)
+
+        XCTAssertEqual(h.run("plugin", "init", "gh", "--item", "Missing", answers: [pw]), 2)
+        XCTAssertTrue(h.err.contains("pm://Missing/password"), h.err)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: configURL.path))
+        XCTAssertEqual(h.run("plugin", "init", "gh", "--item", "GitHub", "--field", "NOPE=password"), 2)
+        XCTAssertEqual(h.run("plugin", "init", "dummy-cli", "--item", "GitHub"), 2)
+
+        XCTAssertEqual(h.run("plugin", "init", "gh", "--item", "GitHub", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "eval \"$(pm plugin aliases)\"\n")
+        let saved = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertTrue(saved.contains("pm://GitHub/password"))
+        XCTAssertFalse(saved.contains("dummy-gh-plugin"))
+        let attributes = try FileManager.default.attributesOfItem(atPath: configURL.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+
+        XCTAssertEqual(h.run("plugin", "aliases"), 0)
+        XCTAssertEqual(h.out, "alias gh='pm plugin run -- gh'\n")
+        XCTAssertEqual(h.run("plugin", "list"), 0)
+        XCTAssertTrue(h.out.contains("gh\tGitHub CLI\tGH_TOKEN=pm://GitHub/password\n"), h.out)
+        XCTAssertTrue(h.out.contains("aws\tAWS CLI\t未設定（AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY）\n"), h.out)
+
+        h.processEnvironment["OTHER"] = "pm://GitHub/password"
+        XCTAssertEqual(h.run("plugin", "run", "--", "gh", "pr", "list", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.runner.command, ["gh", "pr", "list"])
+        XCTAssertEqual(h.runner.environment["GH_TOKEN"], "dummy-gh-plugin")
+        XCTAssertNil(h.runner.environment["OTHER"])
+        XCTAssertEqual(h.runner.environment["PATH"], "/usr/bin")
+
+        XCTAssertEqual(h.run("plugin", "run", "--", "/opt/homebrew/bin/gh", "auth", "status", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.runner.environment["GH_TOKEN"], "dummy-gh-plugin")
+
+        XCTAssertEqual(h.run("plugin", "run", "--", "aws", "s3", "ls"), 0, h.err)
+        XCTAssertEqual(h.runner.command, ["aws", "s3", "ls"])
+        XCTAssertNil(h.runner.environment["AWS_SECRET_ACCESS_KEY"])
+
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-from-app"]))
+        h.agent = agent
+        XCTAssertEqual(h.run("plugin", "run", "--", "gh", "repo", "view"), 0, h.err)
+        XCTAssertEqual(h.runner.environment["GH_TOKEN"], "dummy-from-app")
+        XCTAssertEqual(agent.requests.last?.command, "pm plugin run gh repo view")
+        XCTAssertEqual(agent.requests.last?.references, ["pm://GitHub/password"])
+        h.agent = nil
+
+        XCTAssertEqual(h.run("plugin", "clear", "gh"), 0, h.err)
+        XCTAssertEqual(h.run("plugin", "aliases"), 0)
+        XCTAssertEqual(h.out, "")
+        XCTAssertEqual(h.run("plugin", "run", "--", "gh", "pr", "list"), 0, h.err)
+        XCTAssertNil(h.runner.environment["GH_TOKEN"])
+
+        try Data("{".utf8).write(to: configURL)
+        XCTAssertEqual(h.run("plugin", "run", "--", "gh", "pr", "list"), 2)
+        XCTAssertTrue(h.err.contains("plugins.json"), h.err)
+        XCTAssertEqual(h.run("plugin"), 2)
+    }
+
     func testUsageErrors() throws {
         let h = try Harness()
         XCTAssertEqual(h.run("nope"), 2)

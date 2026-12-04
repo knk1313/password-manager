@@ -140,6 +140,7 @@ public struct CLI {
       pm import-json FILE [--dry-run]         pm export --format json で書いたファイルを取り込む
       pm run [--env-file F]... [--mask] -- CMD [ARGS...]
                                              pm:// の参照を解決して CMD を実行する
+      pm plugin list|init|clear|aliases|run  gh・aws などの CLI に保管庫のトークンを渡す（docs/plugins.md）
       pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
       pm passwd                              マスターパスワードを変える
       pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
@@ -188,6 +189,7 @@ public struct CLI {
             case "import-json": try cmdImportJSON(rest)
             case "export": try cmdExport(rest)
             case "run": return try cmdRun(rest)
+            case "plugin": return try cmdPlugin(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
             case "backup": try cmdBackup(rest)
@@ -744,6 +746,11 @@ public struct CLI {
                 throw UsageError(message: "\(path): \(error.localizedDescription)")
             }
         }
+        return try execResolving(command, environment: environment, mask: parsed.has("mask"), label: "pm run " + command.joined(separator: " "))
+    }
+
+    func execResolving(_ command: [String], environment base: [String: String], mask: Bool, label: String) throws -> Int32 {
+        var environment = base
         var references: [String: SecretReference] = [:]
         for (key, value) in environment where SecretReference.isReference(value) {
             references[key] = try SecretReference(parsing: value)
@@ -751,7 +758,7 @@ public struct CLI {
         var secrets: [String] = []
         if !references.isEmpty {
             let keys = references.keys.sorted()
-            let results = try resolve(keys.map { references[$0]! }, command: "pm run " + command.joined(separator: " "))
+            let results = try resolve(keys.map { references[$0]! }, command: label)
             var missing: [String] = []
             for (key, result) in zip(keys, results) {
                 switch result {
@@ -766,10 +773,121 @@ public struct CLI {
                 throw UsageError(message: "解決できない参照: \(missing.sorted().joined(separator: ", "))")
             }
         }
-        if parsed.has("mask") {
+        if mask {
             return try env.runner.runMasked(command, environment: environment, secrets: secrets)
         }
         return try env.runner.exec(command, environment: environment)
+    }
+
+    var pluginConfigURL: URL {
+        env.store.url.deletingLastPathComponent().appendingPathComponent(ShellPluginConfig.fileName)
+    }
+
+    func readPluginConfig() throws -> ShellPluginConfig {
+        let url = pluginConfigURL
+        guard FileManager.default.fileExists(atPath: url.path) else { return ShellPluginConfig() }
+        do {
+            return try ShellPluginConfig(parsing: Data(contentsOf: url))
+        } catch let error as ShellPluginError {
+            throw UsageError(message: "\(url.path): \(error.localizedDescription)")
+        }
+    }
+
+    func writePluginConfig(_ config: ShellPluginConfig) throws {
+        try env.writeNewFile(pluginConfigURL.path, try config.encoded(), true)
+    }
+
+    func shellPlugin(named name: String) throws -> ShellPlugin {
+        guard let plugin = ShellPlugin.named(name) else {
+            throw UsageError(message: ShellPluginError.unknownPlugin(name).localizedDescription)
+        }
+        return plugin
+    }
+
+    func cmdPlugin(_ args: [String]) throws -> Int32 {
+        let usage = "使い方: pm plugin list | init 名前 --item 項目 [--field 変数=フィールド]... | clear 名前 | aliases | run -- CMD [ARGS...]"
+        guard let sub = args.first else { throw UsageError(message: usage) }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "list":
+            let config = try readPluginConfig()
+            for plugin in ShellPlugin.all {
+                var line = "\(plugin.name)\t\(plugin.title)\t"
+                if let references = config.references(for: plugin) {
+                    line += references.keys.sorted().map { "\($0)=\(references[$0]!)" }.joined(separator: " ")
+                } else {
+                    line += "未設定（" + plugin.credentials.map(\.variable).joined(separator: ", ") + "）"
+                }
+                env.writeOut(line + "\n")
+            }
+        case "init":
+            let parsed = try parseArguments(rest, values: ["item", "field"])
+            guard parsed.positionals.count == 1, let item = parsed.value("item"), !item.isEmpty else {
+                throw UsageError(message: "使い方: pm plugin init 名前 --item 項目 [--field 変数=フィールド]...")
+            }
+            let plugin = try shellPlugin(named: parsed.positionals[0])
+            var fields: [String: String] = [:]
+            for pair in parsed.all("field") {
+                let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else {
+                    throw UsageError(message: "--field は 変数=フィールド の形で書く（例: GH_TOKEN=credential）")
+                }
+                fields[parts[0]] = parts[1]
+            }
+            let references: [String: SecretReference]
+            do {
+                references = try ShellPluginConfig.references(for: plugin, item: item, fields: fields)
+            } catch let error as ShellPluginError {
+                throw UsageError(message: error.localizedDescription)
+            }
+            let keys = references.keys.sorted()
+            let results = try resolve(keys.map { references[$0]! }, command: "pm plugin init \(plugin.name)")
+            let missing = zip(keys, results).compactMap { pair -> String? in
+                if case .failure = pair.1 { return "\(pair.0)（\(references[pair.0]!)）" }
+                return nil
+            }
+            guard missing.isEmpty else {
+                throw UsageError(message: "保管庫で見つからない: \(missing.joined(separator: ", "))")
+            }
+            var config = try readPluginConfig()
+            config.set(plugin, references: references)
+            try writePluginConfig(config)
+            env.writeErr("\(plugin.title) に保管庫の値を渡すようにした。次の行をシェルの設定（~/.zshrc など）に足す\n")
+            env.writeOut("eval \"$(pm plugin aliases)\"\n")
+        case "clear":
+            guard rest.count == 1 else { throw UsageError(message: "使い方: pm plugin clear 名前") }
+            let plugin = try shellPlugin(named: rest[0])
+            var config = try readPluginConfig()
+            if config.clear(plugin) {
+                try writePluginConfig(config)
+                env.writeErr("\(plugin.title) の設定を外した\n")
+            } else {
+                env.writeErr("\(plugin.title) は設定されていない\n")
+            }
+        case "aliases":
+            guard rest.isEmpty else { throw UsageError(message: "使い方: pm plugin aliases") }
+            for line in try readPluginConfig().aliases {
+                env.writeOut(line + "\n")
+            }
+        case "run":
+            let parsed = try parseArguments(rest)
+            guard parsed.positionals.isEmpty, let command = parsed.afterDoubleDash, let executable = command.first else {
+                throw UsageError(message: "使い方: pm plugin run -- CMD [ARGS...]")
+            }
+            var environment = env.processEnvironment
+            guard let plugin = ShellPlugin.forExecutable(executable),
+                  let references = try readPluginConfig().references(for: plugin) else {
+                return try env.runner.exec(command, environment: environment)
+            }
+            for (variable, reference) in references {
+                environment[variable] = reference.description
+            }
+            environment = environment.filter { references[$0.key] != nil || !SecretReference.isReference($0.value) }
+            return try execResolving(command, environment: environment, mask: false, label: "pm plugin run " + command.joined(separator: " "))
+        default:
+            throw UsageError(message: usage)
+        }
+        return 0
     }
 
     func cmdInject(_ args: [String]) throws {
