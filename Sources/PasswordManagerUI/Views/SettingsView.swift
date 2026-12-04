@@ -11,6 +11,8 @@ struct SettingsView: View {
                 .tabItem { Label("セキュリティ", systemImage: "lock.shield") }
             BackupSettings()
                 .tabItem { Label("バックアップ", systemImage: "clock.arrow.circlepath") }
+            AgentActivitySettings()
+                .tabItem { Label("利用履歴", systemImage: "list.bullet.rectangle") }
         }
         .frame(width: 480)
     }

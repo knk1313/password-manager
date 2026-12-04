@@ -571,6 +571,37 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("ls"), 1)
     }
 
+    func testActivityShowsWhatAgentsUsed() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("activity", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("記録はまだない"))
+        let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))
+        let session = try VaultSession.unlock(store: h.store, password: pw, secretKey: key, minimumIterations: 1)
+        let store = AgentActivityStore(directory: h.store.supportDirectory, vaultKeyData: session.vaultKeyData)
+        let date = Date()
+        try store.append(AgentActivity(date: date.addingTimeInterval(-60), requester: "Google Chrome", command: "Chrome 拡張", kind: "ログインを入力", targets: ["Dummy Site"], outcome: .allowed), now: date)
+        try store.append(AgentActivity(date: date, requester: "zsh", command: "Claude Code から pm run npm test", kind: "値を渡す", targets: ["pm://API/token"], outcome: .denied, message: "Password Manager で許可されなかった"), now: date)
+
+        XCTAssertEqual(h.run("activity", answers: [pw]), 0, h.err)
+        let lines = h.out.split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines[0].contains("拒否\t値を渡す\tpm://API/token\tzsh\tClaude Code から pm run npm test"), String(lines[0]))
+
+        XCTAssertEqual(h.run("activity", "--agent", "chrome", "--json", answers: [pw]), 0, h.err)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(h.out.utf8)) as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0]["outcome"] as? String, "allowed")
+        XCTAssertEqual(rows[0]["targets"] as? [String], ["Dummy Site"])
+
+        XCTAssertEqual(h.run("activity", "--limit", "0", answers: [pw]), 2)
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("activity", "--clear", answers: [pw]), 3)
+        XCTAssertEqual(store.load().entries.count, 2)
+        h.processEnvironment["CLAUDECODE"] = nil
+        XCTAssertEqual(h.run("activity", "--clear", answers: [pw]), 0, h.err)
+        XCTAssertTrue(store.load().entries.isEmpty)
+    }
+
     func testSetAndAskGoThroughTheApp() throws {
         let h = try initialized()
         let agent = FakeAgent(AgentResponse(status: .ok, values: ["pm://Stripe/KEY"], message: "Stripe を作って KEY を保存した"))

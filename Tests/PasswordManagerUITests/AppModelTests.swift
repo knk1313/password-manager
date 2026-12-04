@@ -906,6 +906,34 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertEqual(asks.value.last?.replacing, true)
     }
 
+    func testAgentRequestsAreLoggedWithoutValues() async throws {
+        let model = await makeModel()
+        let resolve = AgentRequest(references: ["pm://Tokens/TOKEN"], command: "Claude Code から pm run npm test")
+        let answered = await model.handleAgentRequest(resolve, from: peer)
+        XCTAssertEqual(answered.values, ["dummy-token-1"])
+        let store = AgentRequest(kind: .store, command: "Claude Code から pm set", references: ["pm://Tokens/TOKEN"], value: "dummy-token-9")
+        biometrics.succeeds = false
+        let refused = await model.handleAgentRequest(store, from: peer)
+        XCTAssertEqual(refused.status, .denied)
+
+        let entries = model.agentActivity.entries
+        XCTAssertEqual(entries.map(\.kind), ["値を保存", "値を渡す"])
+        XCTAssertEqual(entries.map(\.outcome), [.denied, .allowed])
+        XCTAssertEqual(entries.last?.targets, ["pm://Tokens/TOKEN"])
+        XCTAssertEqual(entries.last?.requester, "zsh")
+        XCTAssertEqual(entries.last?.command, "Claude Code から pm run npm test")
+
+        let file = directory.appendingPathComponent(AgentActivityStore.fileName)
+        let raw = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(raw.contains("Claude"))
+        XCTAssertFalse(raw.contains("dummy-token"))
+
+        model.lock()
+        XCTAssertTrue(model.agentActivity.entries.isEmpty)
+        let locked = await model.handleAgentRequest(resolve, from: peer)
+        XCTAssertEqual(locked.status, .locked)
+    }
+
     func testBrowserSavesLoginsIntoTheVault() async throws {
         let model = await makeModel()
         let save = AgentRequest(
