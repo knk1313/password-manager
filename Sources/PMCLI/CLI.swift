@@ -359,6 +359,23 @@ public struct CLI {
         }
     }
 
+    func metadataContents(command: String) throws -> VaultContents {
+        if let agent = env.agent,
+           let response = try? agent.send(AgentRequest(kind: .metadata, command: requestLabel(command))) {
+            switch response.status {
+            case .ok:
+                if let contents = response.contents { return contents }
+            case .denied:
+                throw AgentDenied(message: response.message)
+            case .error:
+                if let message = response.message { throw UsageError(message: message) }
+            case .locked:
+                env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
+            }
+        }
+        return try unlock().0.contents.withoutSecrets()
+    }
+
     func resolveOne(_ reference: SecretReference, command: String) throws -> String {
         try resolve([reference], command: command)[0].get()
     }
@@ -427,8 +444,7 @@ public struct CLI {
         guard parsed.positionals.count <= 1 else { throw UsageError(message: "ls に渡せる検索語は1つ") }
         let categories: Set<ItemCategory> = try Set(parsed.all("category").map { try CLI.category($0) })
         let tags = parsed.all("tag")
-        let (session, _) = try unlock()
-        let contents = session.contents
+        let contents = try metadataContents(command: "pm ls")
         var items = parsed.has("archived") ? contents.archivedItems : contents.activeItems
         if let name = parsed.value("folder") {
             let folderID = try contents.resolveFolder(name)
@@ -515,8 +531,12 @@ public struct CLI {
     }
 
     func cmdGetJSON(_ name: String, reveal: Bool) throws {
-        let (session, _) = try unlock()
-        let contents = session.contents
+        let contents: VaultContents
+        if reveal {
+            contents = try unlock().0.contents
+        } else {
+            contents = try metadataContents(command: "pm get --json")
+        }
         let item = try contents.find(name)
         let now = env.now()
         let fields: [ItemField] = try contents.referenceFields(for: item).map { field in
@@ -553,8 +573,7 @@ public struct CLI {
     func cmdRef(_ args: [String]) throws {
         let parsed = try parseArguments(args)
         guard (1...2).contains(parsed.positionals.count) else { throw UsageError(message: "pm ref 項目 [フィールド]") }
-        let (session, _) = try unlock()
-        let contents = session.contents
+        let contents = try metadataContents(command: "pm ref")
         let item = try contents.find(parsed.positionals[0])
         let fields = contents.referenceFields(for: item)
         if parsed.positionals.count == 2 {

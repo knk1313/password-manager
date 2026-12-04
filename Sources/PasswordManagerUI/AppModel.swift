@@ -1188,6 +1188,7 @@ public final class AppModel: ObservableObject {
             switch request.kind {
             case .save: purpose = "からログインを保管庫に保存する"
             case .passkeyCreate: purpose = "からパスキーを保管庫に保存する"
+            case .metadata: purpose = "に保管庫を使わせる（まずは値を除いた項目の一覧）"
             default: purpose = "に保管庫の値を渡す"
             }
             guard await approve(terminal, reason: "\(terminal.name) の「\(request.command.prefix(80))」\(purpose)") else {
