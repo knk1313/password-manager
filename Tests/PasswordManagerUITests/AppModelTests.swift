@@ -449,6 +449,89 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertFalse(model.agentRunning)
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
+
+    func sshModel() async -> (AppModel, SSHKey) {
+        defaults.set(true, forKey: SettingsKey.sshAgent)
+        let model = await makeModel()
+        let key = SSHKey(comment: "dummy@test")
+        model.save(Item(category: .sshKey, title: "Dummy server", password: key.openSSHPrivateKey))
+        model.save(Item(category: .sshKey, title: "Broken", password: "dummy-not-a-key"))
+        return (model, key)
+    }
+
+    func signRequest(_ key: SSHKey, _ data: Data) -> SSHAgentRequest {
+        .sign(keyBlob: key.publicKeyBlob, data: data, flags: 0)
+    }
+
+    func testSSHAgentListsKeysAndAsksOncePerTerminal() async throws {
+        let (model, key) = await sshModel()
+        defer { model.prepareForQuit() }
+        let answer1 = await model.handleSSHAgentRequest(.requestIdentities, from: peer)
+        XCTAssertEqual(answer1, SSHAgentProtocol.identities([key]))
+        XCTAssertEqual(biometrics.prompts, 0)
+
+        let data = Data("dummy challenge".utf8)
+        let reply = await model.handleSSHAgentRequest(signRequest(key, data), from: peer)
+        XCTAssertEqual(reply.first, 14)
+        XCTAssertEqual(biometrics.prompts, 1)
+        XCTAssertEqual(model.sshAgentGrants.map(\.session.name), ["zsh（SSH）"])
+        XCTAssertTrue(model.cliAgentGrants.isEmpty)
+        _ = await model.handleSSHAgentRequest(signRequest(key, data), from: peer)
+        XCTAssertEqual(biometrics.prompts, 1)
+
+        _ = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(biometrics.prompts, 2)
+        model.revokeAgentGrants()
+        XCTAssertEqual(model.sshAgentGrants.count, 1)
+        model.revokeSSHAgentGrants()
+        XCTAssertTrue(model.agentGrants.isEmpty)
+    }
+
+    func testSSHAgentRefusesWithoutApprovalOrWhenLocked() async {
+        let (model, key) = await sshModel()
+        defer { model.prepareForQuit() }
+        let data = Data("dummy challenge".utf8)
+        biometrics.succeeds = false
+        let answer2 = await model.handleSSHAgentRequest(signRequest(key, data), from: peer)
+        XCTAssertEqual(answer2, Data([5]))
+        let answer3 = await model.handleSSHAgentRequest(signRequest(SSHKey(), data), from: peer)
+        XCTAssertEqual(answer3, Data([5]))
+        XCTAssertEqual(biometrics.prompts, 1)
+
+        biometrics.succeeds = true
+        model.lock()
+        let answer4 = await model.handleSSHAgentRequest(.requestIdentities, from: peer)
+        XCTAssertEqual(answer4, SSHAgentProtocol.identities([]))
+        let answer5 = await model.handleSSHAgentRequest(signRequest(key, data), from: peer)
+        XCTAssertEqual(answer5, Data([5]))
+        XCTAssertEqual(biometrics.prompts, 1)
+    }
+
+    func testSSHAgentServesOpenSSHOverSocket() async throws {
+        let (model, key) = await sshModel()
+        defer { model.prepareForQuit() }
+        XCTAssertTrue(model.sshAgentRunning, model.sshAgentProblem ?? "")
+        let path = model.sshAgentPath
+        XCTAssertEqual(path, directory.appendingPathComponent("ssh-agent.sock").path)
+        let listed = try await Task.detached { () -> String in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-add")
+            process.arguments = ["-L"]
+            process.environment = ["SSH_AUTH_SOCK": path]
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self)
+        }.value
+        XCTAssertEqual(listed.trimmingCharacters(in: .whitespacesAndNewlines), key.authorizedKey)
+
+        defaults.set(false, forKey: SettingsKey.sshAgent)
+        model.updateSSHAgentServer()
+        XCTAssertFalse(model.sshAgentRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
 }
 
 final class AutoTypeTests: XCTestCase {
@@ -460,5 +543,6 @@ final class AutoTypeTests: XCTestCase {
         XCTAssertEqual(AutoType.steps(for: Item(category: .password, title: "Dummy", password: "dummy-pass-9")), [.text("dummy-pass-9")])
         XCTAssertEqual(AutoType.steps(for: Item(category: .login, title: "Dummy", username: "dummy")), [.text("dummy")])
         XCTAssertEqual(AutoType.steps(for: Item(category: .secureNote, title: "Dummy")), [])
+        XCTAssertEqual(AutoType.steps(for: Item(category: .sshKey, title: "Dummy", password: SSHKey().openSSHPrivateKey)), [])
     }
 }

@@ -5,6 +5,7 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     case password
     case apiCredential
     case secureNote
+    case sshKey
 
     public var id: String { rawValue }
 
@@ -14,6 +15,7 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .password: return "パスワード"
         case .apiCredential: return "APIクレデンシャル"
         case .secureNote: return "セキュアノート"
+        case .sshKey: return "SSH キー"
         }
     }
 
@@ -23,6 +25,7 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .password: return "key"
         case .apiCredential: return "chevron.left.forwardslash.chevron.right"
         case .secureNote: return "note.text"
+        case .sshKey: return "terminal"
         }
     }
 }
@@ -131,8 +134,10 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
             return exact.value
         }
         switch name.lowercased() {
-        case "password", "credential":
+        case "password", "credential", "private-key", "private key", "private_key":
             return password
+        case "public-key", "public key", "public_key", "publickey":
+            return sshKey?.authorizedKey
         case "username":
             return username
         case "notes", "note":

@@ -20,6 +20,7 @@ public enum SettingsKey {
     public static let touchID = "touchIDEnabled"
     public static let quickUnlockHours = "quickUnlockHours"
     public static let cliIntegration = "cliIntegrationEnabled"
+    public static let sshAgent = "sshAgentEnabled"
 
     static let defaults: [String: Any] = [
         autoLockMinutes: 10,
@@ -28,6 +29,7 @@ public enum SettingsKey {
         touchID: true,
         quickUnlockHours: 12,
         cliIntegration: false,
+        sshAgent: false,
     ]
 }
 
@@ -76,6 +78,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var breachCheck: BreachCheckState = .notRun
     @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
     @Published public private(set) var agentProblem: String?
+    @Published public private(set) var sshAgentProblem: String?
     @Published public private(set) var olderVaultMessage: String?
     @Published public private(set) var snapshots: [VaultSnapshot] = []
 
@@ -103,6 +106,7 @@ public final class AppModel: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var idleTimer: Timer?
     private var agentServer: AgentServer?
+    private var sshAgentServer: SSHAgentServer?
     private var pendingAgentApprovals: [String: Task<Bool, Never>] = [:]
     private var pendingOlder: (session: VaultSession, key: SecretKey)?
 
@@ -139,6 +143,9 @@ public final class AppModel: ObservableObject {
     public var biometricsAvailable: Bool { biometrics.isAvailable }
     public var cliIntegrationEnabled: Bool { defaults.bool(forKey: SettingsKey.cliIntegration) }
     public var agentRunning: Bool { agentServer?.isRunning ?? false }
+    public var sshAgentEnabled: Bool { defaults.bool(forKey: SettingsKey.sshAgent) }
+    public var sshAgentRunning: Bool { sshAgentServer?.isRunning ?? false }
+    public var sshAgentPath: String { SSHAgentSocket.defaultPath(for: store) }
 
     func refreshLockState() {
         guard phase != .setup else { return }
@@ -174,6 +181,7 @@ public final class AppModel: ObservableObject {
             emergencyKit = key
             finishUnlock(session, key: key)
             updateAgentServer()
+            updateSSHAgentServer()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -447,7 +455,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func checkBreaches() async {
-        let passwords = Array(Set(contents.activeItems.map(\.password).filter { !$0.isEmpty }))
+        let passwords = Array(Set(contents.activeItems.filter { $0.category != .sshKey }.map(\.password).filter { !$0.isEmpty }))
         var found: Set<String> = []
         breachCheck = .running(done: 0, total: passwords.count)
         do {
@@ -484,6 +492,7 @@ public final class AppModel: ObservableObject {
             Task { @MainActor in self?.reloadFromDisk() }
         })
         updateAgentServer()
+        updateSSHAgentServer()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIdle() }
         }
@@ -530,7 +539,7 @@ public final class AppModel: ObservableObject {
         guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
         let terminal = terminalSession(peer)
         if !hasValidGrant(terminal.key) {
-            guard await approve(terminal, command: request.command) else {
+            guard await approve(terminal, reason: "\(terminal.name) の「\(request.command.prefix(80))」に保管庫の値を渡す") else {
                 return AgentResponse(status: .denied, message: "Password Manager で許可されなかった")
             }
         }
@@ -553,11 +562,10 @@ public final class AppModel: ObservableObject {
         return true
     }
 
-    func approve(_ terminal: TerminalSession, command: String) async -> Bool {
+    func approve(_ terminal: TerminalSession, reason: String) async -> Bool {
         if let pending = pendingAgentApprovals[terminal.key] {
             return await pending.value
         }
-        let reason = "\(terminal.name) の「\(command.prefix(80))」に保管庫の値を渡す"
         let task = Task { () -> Bool in
             do {
                 try await self.biometrics.authorize(reason: reason)
@@ -577,12 +585,91 @@ public final class AppModel: ObservableObject {
     }
 
     public func revokeAgentGrants() {
-        agentGrants = [:]
+        agentGrants = agentGrants.filter { $0.key.hasPrefix(AppModel.sshGrantPrefix) }
+    }
+
+    public static let sshGrantPrefix = "ssh:"
+
+    public var cliAgentGrants: [AgentGrant] {
+        agentGrants.filter { !$0.key.hasPrefix(AppModel.sshGrantPrefix) }.map(\.value)
+    }
+
+    public var sshAgentGrants: [AgentGrant] {
+        agentGrants.filter { $0.key.hasPrefix(AppModel.sshGrantPrefix) }.map(\.value)
+    }
+
+    public func revokeSSHAgentGrants() {
+        agentGrants = agentGrants.filter { !$0.key.hasPrefix(AppModel.sshGrantPrefix) }
+    }
+
+    public var sshKeys: [(item: Item, key: SSHKey)] {
+        contents.activeItems.compactMap { item in item.sshKey.map { (item: item, key: $0) } }
+    }
+
+    public func updateSSHAgentServer() {
+        guard sshAgentEnabled, phase != .setup else {
+            sshAgentServer?.stop()
+            sshAgentServer = nil
+            revokeSSHAgentGrants()
+            sshAgentProblem = nil
+            return
+        }
+        guard sshAgentServer == nil else { return }
+        let server = SSHAgentServer(path: sshAgentPath) { [weak self] request, peer, respond in
+            Task { @MainActor in
+                guard let self else {
+                    respond(SSHAgentProtocol.failureReply)
+                    return
+                }
+                respond(await self.handleSSHAgentRequest(request, from: peer))
+            }
+        }
+        do {
+            try server.start()
+            sshAgentServer = server
+            sshAgentProblem = nil
+        } catch {
+            sshAgentProblem = error.localizedDescription
+        }
+    }
+
+    public func handleSSHAgentRequest(_ request: SSHAgentRequest, from peer: AgentPeer) async -> Data {
+        guard sshAgentEnabled, phase == .unlocked else {
+            if case .requestIdentities = request { return SSHAgentProtocol.identities([]) }
+            return SSHAgentProtocol.failureReply
+        }
+        switch request {
+        case .requestIdentities:
+            reloadFromDisk()
+            guard phase == .unlocked else { return SSHAgentProtocol.identities([]) }
+            return SSHAgentProtocol.identities(sshKeys.map { $0.key })
+        case let .sign(keyBlob, data, _):
+            reloadFromDisk()
+            guard phase == .unlocked,
+                  let match = sshKeys.first(where: { $0.key.publicKeyBlob == keyBlob })
+            else { return SSHAgentProtocol.failureReply }
+            let terminal = terminalSession(peer)
+            let grant = TerminalSession(key: AppModel.sshGrantPrefix + terminal.key, name: terminal.name + "（SSH）")
+            if !hasValidGrant(grant.key) {
+                guard await approve(grant, reason: "\(terminal.name) が SSH 鍵「\(match.item.title)」を使う") else {
+                    return SSHAgentProtocol.failureReply
+                }
+            }
+            guard phase == .unlocked, let signature = try? match.key.signature(for: data) else {
+                return SSHAgentProtocol.failureReply
+            }
+            agentGrants[grant.key]?.lastUsed = now()
+            return SSHAgentProtocol.signed(signature)
+        case .unsupported:
+            return SSHAgentProtocol.failureReply
+        }
     }
 
     public func prepareForQuit() {
         agentServer?.stop()
         agentServer = nil
+        sshAgentServer?.stop()
+        sshAgentServer = nil
         clipboard.clearNowIfOwned()
         forgetQuickUnlock()
         lock()

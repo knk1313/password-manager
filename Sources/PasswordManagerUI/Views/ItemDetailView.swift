@@ -54,7 +54,15 @@ struct ItemDetailView: View {
         }
         .toolbar {
             ToolbarItemGroup {
-                if !item.password.isEmpty {
+                if let key = item.sshKey {
+                    Button {
+                        model.copy(key.authorizedKey)
+                    } label: {
+                        Label("公開鍵をコピー", systemImage: "key")
+                    }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .help("公開鍵をコピー（⇧⌘C）")
+                } else if !item.password.isEmpty && item.category != .sshKey {
                     Button {
                         model.copy(item.password)
                     } label: {
@@ -144,7 +152,21 @@ struct ItemDetailView: View {
                         FieldRow(label: "ユーザー名", value: item.username)
                         Divider()
                     }
-                    if !item.password.isEmpty {
+                    if item.category == .sshKey {
+                        if let key = item.sshKey {
+                            FieldRow(label: "公開鍵", value: key.authorizedKey, monospaced: true)
+                            Divider()
+                            FieldRow(label: "フィンガープリント", value: key.fingerprint, monospaced: true)
+                            Divider()
+                        } else {
+                            Label("秘密鍵を読み取れません", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
+                                .padding(.vertical, 6)
+                            Divider()
+                        }
+                        FieldRow(label: "秘密鍵", value: item.password, concealed: true, monospaced: true)
+                        Divider()
+                    } else if !item.password.isEmpty {
                         FieldRow(label: item.category == .apiCredential ? "認証情報" : "パスワード", value: item.password, concealed: true)
                         StrengthMeter(password: item.password)
                             .padding(.bottom, 6)
@@ -194,7 +216,9 @@ struct ItemEditView: View {
         if item.category == .login && item.urls.isEmpty {
             item.urls = [""]
         }
-        if isNew && item.password.isEmpty && item.category != .secureNote && item.category != .apiCredential {
+        if isNew && item.password.isEmpty && item.category == .sshKey {
+            item.password = SSHKey(comment: item.title).openSSHPrivateKey
+        } else if isNew && item.password.isEmpty && item.category != .secureNote && item.category != .apiCredential {
             item.password = PasswordGenerator.generate(GeneratorOptions())
         }
         _draft = State(initialValue: item)
@@ -210,7 +234,9 @@ struct ItemEditView: View {
                     if draft.category == .login || draft.category == .apiCredential {
                         TextField("ユーザー名", text: $draft.username)
                     }
-                    if draft.category != .secureNote {
+                    if draft.category == .sshKey {
+                        sshKeySection
+                    } else if draft.category != .secureNote {
                         HStack {
                             RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
                             Button {
@@ -311,6 +337,33 @@ struct ItemEditView: View {
             .padding()
         }
         .frame(minWidth: 520, idealWidth: 560, minHeight: 560, idealHeight: 640)
+    }
+
+    @ViewBuilder
+    var sshKeySection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("秘密鍵（OpenSSH 形式）").font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $draft.password)
+                .font(.caption.monospaced())
+                .frame(minHeight: 120)
+            if let key = draft.sshKey {
+                Text(key.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary)
+            } else if !draft.password.isEmpty {
+                Text(sshKeyProblem).font(.caption).foregroundStyle(.red)
+            }
+            Button("新しい鍵を作る") {
+                draft.password = SSHKey(comment: draft.title).openSSHPrivateKey
+            }
+        }
+    }
+
+    var sshKeyProblem: String {
+        do {
+            _ = try SSHKey(parsing: draft.password)
+            return ""
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     func urlBinding(_ index: Int) -> Binding<String> {

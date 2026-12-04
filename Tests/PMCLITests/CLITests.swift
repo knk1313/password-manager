@@ -138,6 +138,24 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.out, "dummy-keep")
     }
 
+    func testSSHKeys() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Dummy server", "--category", "ssh", "--generate", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix("ssh-ed25519 AAAA"))
+        XCTAssertTrue(h.out.hasSuffix(" Dummy server\n"))
+        let generated = h.out.trimmingCharacters(in: .newlines)
+        XCTAssertEqual(h.run("get", "Dummy server", "--field", "public-key", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, generated)
+
+        let imported = SSHKey(comment: "dummy@test")
+        XCTAssertEqual(h.run("add", "Imported", "--category", "ssh", answers: [pw], stdin: imported.openSSHPrivateKey), 0, h.err)
+        XCTAssertEqual(h.out, imported.authorizedKey + "\n")
+        XCTAssertEqual(h.run("add", "Bad", "--category", "ssh", answers: [pw], stdin: "dummy-not-a-key\n"), 1)
+        XCTAssertTrue(h.err.contains("OpenSSH"))
+        XCTAssertEqual(h.run("add", "Typed", "--category", "ssh", answers: [pw]), 2)
+        XCTAssertTrue(h.err.contains("標準入力"))
+    }
+
     func testOlderVaultNeedsAcceptOlder() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("add", "A", "--category", "password", answers: [pw], stdin: "dummy-a\n"), 0, h.err)
