@@ -26,6 +26,7 @@ public enum SettingsKey {
     public static let itemSort = "itemSort"
     public static let siteIcons = "siteIconsEnabled"
     public static let copyCodeAfterFill = "copyCodeAfterFill"
+    public static let appleWatch = "appleWatchUnlock"
 
     static let defaults: [String: Any] = [
         autoLockMinutes: 10,
@@ -38,6 +39,7 @@ public enum SettingsKey {
         itemSort: ItemSort.title.rawValue,
         siteIcons: true,
         copyCodeAfterFill: true,
+        appleWatch: false,
     ]
 }
 

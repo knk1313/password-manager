@@ -89,6 +89,7 @@ struct SecuritySettings: View {
     @AppStorage(SettingsKey.autoLockMinutes) var autoLockMinutes = 10
     @AppStorage(SettingsKey.lockOnSleep) var lockOnSleep = true
     @AppStorage(SettingsKey.touchID) var touchID = true
+    @AppStorage(SettingsKey.appleWatch) var appleWatch = false
     @AppStorage(SettingsKey.quickUnlockHours) var quickUnlockHours = 12
     @AppStorage(SettingsKey.cliIntegration) var cliIntegration = false
     @AppStorage(SettingsKey.sshAgent) var sshAgent = false
@@ -115,6 +116,9 @@ struct SecuritySettings: View {
                     .onChange(of: touchID) { _, enabled in
                         if !enabled { model.forgetQuickUnlock() }
                     }
+                Toggle("Apple Watch でも開く", isOn: $appleWatch)
+                    .disabled(!touchID || !SystemBiometrics.watchAvailable)
+                    .onChange(of: appleWatch) { _, _ in model.refreshLockState() }
                 Picker("マスターパスワードを聞き直す間隔", selection: $quickUnlockHours) {
                     Text("4時間").tag(4)
                     Text("12時間").tag(12)
@@ -123,11 +127,11 @@ struct SecuritySettings: View {
                 }
                 .disabled(!touchID)
             } header: {
-                Text("Touch ID")
+                Text("Touch ID と Apple Watch")
             } footer: {
                 Text(model.biometricsAvailable
-                     ? "アプリを終了すると、次はマスターパスワードが要ります。"
-                     : "この Mac では Touch ID が使えません。")
+                     ? "Apple Watch は、ロックを解除して腕に着けていれば、サイドボタンを2回押して開けます。アプリを終了すると、次はマスターパスワードが要ります。"
+                     : "この Mac では Touch ID が使えません。Apple Watch で開くには、システム設定の「Touch ID とパスワード」で Apple Watch を入れます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
