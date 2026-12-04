@@ -33,10 +33,74 @@ public enum ItemTemplate {
                 TemplateField(label: "番地", autocomplete: "address-line1", concealed: false),
                 TemplateField(label: "建物", autocomplete: "address-line2", concealed: false),
             ]
+        case .database:
+            return [
+                TemplateField(label: databaseKind, autocomplete: "", concealed: false),
+                TemplateField(label: host, autocomplete: "", concealed: false),
+                TemplateField(label: port, autocomplete: "", concealed: false),
+                TemplateField(label: databaseName, autocomplete: "", concealed: false),
+            ]
+        case .server:
+            return [
+                TemplateField(label: host, autocomplete: "", concealed: false),
+                TemplateField(label: port, autocomplete: "", concealed: false),
+            ]
+        case .wifi:
+            return [
+                TemplateField(label: networkName, autocomplete: "", concealed: false),
+                TemplateField(label: wifiSecurity, autocomplete: "", concealed: false),
+            ]
+        case .bankAccount:
+            return [
+                TemplateField(label: bankName, autocomplete: "", concealed: false),
+                TemplateField(label: branchName, autocomplete: "", concealed: false),
+                TemplateField(label: accountType, autocomplete: "", concealed: false),
+                TemplateField(label: accountNumber, autocomplete: "", concealed: true),
+                TemplateField(label: accountHolder, autocomplete: "", concealed: false),
+            ]
+        case .softwareLicense:
+            return [
+                TemplateField(label: licenseKey, autocomplete: "", concealed: true),
+                TemplateField(label: licensedTo, autocomplete: "", concealed: false),
+                TemplateField(label: version, autocomplete: "", concealed: false),
+            ]
+        case .membership:
+            return [
+                TemplateField(label: organization, autocomplete: "", concealed: false),
+                TemplateField(label: memberNumber, autocomplete: "", concealed: false),
+            ]
+        case .identityDocument:
+            return [
+                TemplateField(label: documentKind, autocomplete: "", concealed: false),
+                TemplateField(label: fullName, autocomplete: "", concealed: false),
+                TemplateField(label: documentNumber, autocomplete: "", concealed: true),
+                TemplateField(label: documentExpiry, autocomplete: "", concealed: false),
+            ]
         default:
             return []
         }
     }
+
+    public static let bankName = "銀行名"
+    public static let branchName = "支店名"
+    public static let accountType = "口座種別"
+    public static let accountNumber = "口座番号"
+    public static let accountHolder = "口座名義"
+    public static let licenseKey = "ライセンスキー"
+    public static let licensedTo = "登録メール"
+    public static let version = "バージョン"
+    public static let organization = "団体名"
+    public static let memberNumber = "会員番号"
+    public static let documentKind = "書類の種類"
+    public static let fullName = "氏名"
+    public static let documentNumber = "番号"
+    public static let documentExpiry = "有効期限"
+    public static let databaseKind = "種類"
+    public static let host = "ホスト"
+    public static let port = "ポート"
+    public static let databaseName = "データベース名"
+    public static let networkName = "ネットワーク名"
+    public static let wifiSecurity = "セキュリティ"
 
     public static func customFields(for category: ItemCategory) -> [CustomField] {
         fields(for: category).map { CustomField(label: $0.label, value: "", concealed: $0.concealed) }
@@ -130,12 +194,92 @@ extension Item {
         case .identity:
             let name = [value(forField: "姓") ?? "", value(forField: "名") ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
             return name.isEmpty ? nil : name
+        case .database:
+            let summary = [templateValue(ItemTemplate.databaseKind), templateValue(ItemTemplate.host)].filter { !$0.isEmpty }.joined(separator: " ")
+            return summary.isEmpty ? nil : summary
+        case .server:
+            let host = templateValue(ItemTemplate.host)
+            return host.isEmpty ? nil : host
+        case .wifi:
+            let network = templateValue(ItemTemplate.networkName)
+            return network.isEmpty ? nil : network
+        case .bankAccount:
+            let summary = [templateValue(ItemTemplate.bankName), templateValue(ItemTemplate.branchName)].filter { !$0.isEmpty }.joined(separator: " ")
+            guard !summary.isEmpty else { return nil }
+            let number = templateValue(ItemTemplate.accountNumber).filter { $0.isNumber }
+            return number.count >= 4 ? summary + " •••• " + String(number.suffix(4)) : summary
+        case .softwareLicense:
+            let summary = [templateValue(ItemTemplate.version), templateValue(ItemTemplate.licensedTo)].filter { !$0.isEmpty }.joined(separator: "・")
+            return summary.isEmpty ? nil : summary
+        case .membership:
+            let organization = templateValue(ItemTemplate.organization)
+            return organization.isEmpty ? nil : organization
+        case .identityDocument:
+            let kind = templateValue(ItemTemplate.documentKind)
+            return kind.isEmpty ? nil : kind
         default:
             return nil
         }
     }
 
+    func templateValue(_ label: String) -> String {
+        (customFields.first { $0.label == label }?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var databaseURL: String? {
+        guard category == .database else { return nil }
+        let host = templateValue(ItemTemplate.host)
+        guard !host.isEmpty else { return nil }
+        let schemes = [
+            "postgresql": "postgres", "postgres": "postgres", "mysql": "mysql", "mariadb": "mysql",
+            "mongodb": "mongodb", "redis": "redis", "sqlserver": "sqlserver", "mssql": "sqlserver",
+        ]
+        let kind = templateValue(ItemTemplate.databaseKind).lowercased().filter { !$0.isWhitespace }
+        let scheme = schemes[kind] ?? (kind.isEmpty ? "postgres" : kind.filter { $0.isLetter || $0.isNumber || $0 == "+" })
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
+        var text = scheme + "://"
+        if !username.isEmpty {
+            text += encode(username)
+            if !password.isEmpty { text += ":" + encode(password) }
+            text += "@"
+        }
+        text += host
+        let port = templateValue(ItemTemplate.port)
+        if !port.isEmpty, port.allSatisfy(\.isNumber) { text += ":" + port }
+        let name = templateValue(ItemTemplate.databaseName)
+        if !name.isEmpty { text += "/" + encode(name) }
+        return text
+    }
+
+    public var wifiQRPayload: String? {
+        guard category == .wifi else { return nil }
+        let network = templateValue(ItemTemplate.networkName)
+        guard !network.isEmpty else { return nil }
+        func escape(_ text: String) -> String {
+            var out = ""
+            for character in text {
+                if "\\;,:\"".contains(character) { out.append("\\") }
+                out.append(character)
+            }
+            return out
+        }
+        let declared = templateValue(ItemTemplate.wifiSecurity).uppercased()
+        let security: String
+        if password.isEmpty {
+            security = "nopass"
+        } else if declared.contains("WEP") {
+            security = "WEP"
+        } else {
+            security = "WPA"
+        }
+        var payload = "WIFI:T:\(security);S:\(escape(network));"
+        if !password.isEmpty { payload += "P:\(escape(password));" }
+        return payload + ";"
+    }
+
     public var autofillFields: [String: String] {
+        guard ItemTemplate.isForm(category) else { return [:] }
         var fields: [String: String] = [:]
         for template in ItemTemplate.fields(for: category) {
             guard let value = customFields.first(where: { $0.label == template.label })?.value

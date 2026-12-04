@@ -14,6 +14,14 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case save
         case listForms
         case fillForm
+        case passkeyList
+        case passkeyGet
+        case passkeyCreate
+        case copyCode
+        case metadata
+        case store
+        case ask
+        case status
     }
 
     public var version: Int
@@ -24,6 +32,10 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     public var itemID: String?
     public var name: String?
     public var credentials: AgentCredentials?
+    public var passkey: PasskeyRequest?
+    public var value: String?
+    public var create: Bool?
+    public var agent: String?
 
     public init(references: [String], command: String) {
         self.version = 1
@@ -38,16 +50,23 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         url: String? = nil,
         itemID: String? = nil,
         name: String? = nil,
-        credentials: AgentCredentials? = nil
+        credentials: AgentCredentials? = nil,
+        passkey: PasskeyRequest? = nil,
+        references: [String] = [],
+        value: String? = nil,
+        create: Bool? = nil
     ) {
         self.version = 1
         self.kind = kind
-        self.references = []
+        self.references = references
+        self.value = value
+        self.create = create
         self.command = command
         self.url = url
         self.itemID = itemID
         self.name = name
         self.credentials = credentials
+        self.passkey = passkey
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,6 +79,19 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         itemID = try container.decodeIfPresent(String.self, forKey: .itemID)
         name = try container.decodeIfPresent(String.self, forKey: .name)
         credentials = try container.decodeIfPresent(AgentCredentials.self, forKey: .credentials)
+        passkey = try container.decodeIfPresent(PasskeyRequest.self, forKey: .passkey)
+        agent = try container.decodeIfPresent(String.self, forKey: .agent)
+        value = try container.decodeIfPresent(String.self, forKey: .value)
+        create = try container.decodeIfPresent(Bool.self, forKey: .create)
+    }
+}
+
+extension AgentRequest {
+    public var readsValues: Bool {
+        switch kind ?? .resolve {
+        case .resolve, .fill, .fillForm, .file, .copyCode, .passkeyGet: return true
+        case .metadata, .list, .listForms, .save, .passkeyList, .passkeyCreate, .store, .ask, .status: return false
+        }
     }
 }
 
@@ -80,6 +112,7 @@ public struct AgentItem: Codable, Equatable, Sendable {
     public var hasPassword: Bool
     public var hasOneTimeCode: Bool
     public var kind: String?
+    public var signInWith: String?
 
     public init(_ item: Item) {
         id = item.id.uuidString
@@ -88,6 +121,7 @@ public struct AgentItem: Codable, Equatable, Sendable {
         hasPassword = !item.password.isEmpty
         hasOneTimeCode = TOTPConfiguration(parsing: item.totp) != nil
         kind = item.category.rawValue
+        signInWith = item.signInWith?.displayText
     }
 }
 
@@ -118,6 +152,10 @@ public struct AgentResponse: Codable, Equatable, Sendable {
     public var credentials: AgentCredentials?
     public var file: AgentFile?
     public var fields: [String: String]?
+    public var passkeys: [PasskeyChoice]?
+    public var passkeyCredential: PasskeyCredential?
+    public var errorName: String?
+    public var contents: VaultContents?
 
     public init(
         status: Status,
@@ -126,7 +164,11 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         items: [AgentItem]? = nil,
         credentials: AgentCredentials? = nil,
         file: AgentFile? = nil,
-        fields: [String: String]? = nil
+        fields: [String: String]? = nil,
+        passkeys: [PasskeyChoice]? = nil,
+        passkeyCredential: PasskeyCredential? = nil,
+        errorName: String? = nil,
+        contents: VaultContents? = nil
     ) {
         self.status = status
         self.values = values
@@ -135,12 +177,20 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         self.credentials = credentials
         self.file = file
         self.fields = fields
+        self.passkeys = passkeys
+        self.passkeyCredential = passkeyCredential
+        self.errorName = errorName
+        self.contents = contents
     }
 
-    public static func answering(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
+    public static func answering(_ request: AgentRequest, in vault: VaultContents, at date: Date = Date()) -> AgentResponse {
+        if let refusal = vault.agentRefusal(for: request) { return refusal }
+        let contents = request.agent == nil ? vault : vault.forAgents()
         switch request.kind ?? .resolve {
         case .resolve:
             return resolving(request, in: contents, at: date)
+        case .metadata:
+            return AgentResponse(status: .ok, contents: contents.withoutSecrets())
         case .list:
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")
@@ -149,7 +199,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         case .fill:
             guard let url = request.url, URLMatcher.isFillable(url),
                   let id = request.itemID.flatMap(UUID.init(uuidString:)),
-                  let item = contents.item(id: id), !item.isArchived
+                  let item = contents.item(id: id), contents.isInBrowser(item)
             else {
                 return AgentResponse(status: .error, message: "項目が見つからない")
             }
@@ -161,6 +211,17 @@ public struct AgentResponse: Codable, Equatable, Sendable {
                 status: .ok,
                 credentials: AgentCredentials(username: item.username, password: item.password, oneTimeCode: code)
             )
+        case .copyCode:
+            guard let url = request.url, URLMatcher.isFillable(url),
+                  let id = request.itemID.flatMap(UUID.init(uuidString:)),
+                  let item = contents.item(id: id), contents.isInBrowser(item), URLMatcher.matches(item, pageURL: url)
+            else {
+                return AgentResponse(status: .error, message: "項目が見つからない")
+            }
+            guard let code = TOTPConfiguration(parsing: item.totp)?.code(at: date) else {
+                return AgentResponse(status: .error, message: "この項目にはワンタイムパスワードがない")
+            }
+            return AgentResponse(status: .ok, credentials: AgentCredentials(username: "", password: "", oneTimeCode: code))
         case .file:
             do {
                 let item = try contents.find(request.itemID ?? "")
@@ -171,11 +232,15 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             }
         case .save:
             return AgentResponse(status: .error, message: "ログインの保存は Password Manager アプリが開いているときだけ")
+        case .store, .ask:
+            return AgentResponse(status: .error, message: "値の保存は Password Manager アプリが開いているときだけ")
+        case .status:
+            return AgentResponse(status: .ok)
         case .listForms:
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")
             }
-            let items = contents.activeItems
+            let items = contents.browserItems
                 .filter { ItemTemplate.isForm($0.category) }
                 .filter { $0.category != .creditCard || URLMatcher.isSecure(url) }
                 .sorted {
@@ -187,7 +252,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         case .fillForm:
             guard let url = request.url, URLMatcher.isFillable(url),
                   let id = request.itemID.flatMap(UUID.init(uuidString:)),
-                  let item = contents.item(id: id), !item.isArchived, ItemTemplate.isForm(item.category)
+                  let item = contents.item(id: id), contents.isInBrowser(item), ItemTemplate.isForm(item.category)
             else {
                 return AgentResponse(status: .error, message: "項目が見つからない")
             }
@@ -195,6 +260,52 @@ public struct AgentResponse: Codable, Equatable, Sendable {
                 return AgentResponse(status: .error, message: "カードは https のページにだけ入力する")
             }
             return AgentResponse(status: .ok, fields: item.autofillFields)
+        case .passkeyList:
+            guard let url = request.url, let passkey = request.passkey else {
+                return AgentResponse(status: .error, message: "依頼の形が違う")
+            }
+            do {
+                let items = try contents.passkeyItems(for: passkey, pageURL: url)
+                return AgentResponse(status: .ok, passkeys: items.map {
+                    PasskeyChoice(itemID: $0.id.uuidString, title: $0.title, userName: $0.passkey?.displayName ?? $0.username)
+                })
+            } catch {
+                return failure(error)
+            }
+        case .passkeyGet:
+            guard let url = request.url, let passkey = request.passkey,
+                  let id = request.itemID.flatMap(UUID.init(uuidString:)),
+                  let item = contents.item(id: id), contents.isInBrowser(item), let stored = item.passkey
+            else {
+                return AgentResponse(status: .error, message: PasskeyError.notFound.localizedDescription, errorName: "NotAllowedError")
+            }
+            do {
+                return AgentResponse(status: .ok, passkeyCredential: try WebAuthn.assert(stored, request: passkey, pageURL: url))
+            } catch {
+                return failure(error)
+            }
+        case .passkeyCreate:
+            return AgentResponse(status: .error, message: "パスキーの保存は Password Manager アプリが開いているときだけ")
+        }
+    }
+
+    public static func failure(_ error: Error) -> AgentResponse {
+        AgentResponse(
+            status: .error,
+            message: error.localizedDescription,
+            errorName: (error as? PasskeyError)?.domExceptionName ?? "NotAllowedError"
+        )
+    }
+
+    public static func creatingPasskey(_ request: AgentRequest, in contents: inout VaultContents, at date: Date = Date()) -> AgentResponse {
+        guard let url = request.url, let passkey = request.passkey else {
+            return AgentResponse(status: .error, message: "依頼の形が違う")
+        }
+        do {
+            let (item, credential) = try contents.savePasskey(passkey, pageURL: url, at: date)
+            return AgentResponse(status: .ok, message: "「\(item.title)」にパスキーを保存した", items: [AgentItem(item)], passkeyCredential: credential)
+        } catch {
+            return failure(error)
         }
     }
 
@@ -251,7 +362,7 @@ public enum AgentSocket {
     public static let maxResponseBytes = 16 * 1024 * 1024
 
     public static func defaultPath(for store: VaultStore) -> String {
-        store.url.deletingLastPathComponent().appendingPathComponent("agent.sock").path
+        store.supportDirectory.appendingPathComponent("agent.sock").path
     }
 
     static func makeAddress(_ path: String) throws -> sockaddr_un {

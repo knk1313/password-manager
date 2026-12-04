@@ -12,7 +12,7 @@ Host *
   IdentityAgent "~/Library/Application Support/PasswordManager/ssh-agent.sock"
 ```
 
-`PM_VAULT` で保管庫の場所を変えたときは、ソケットも保管庫の隣になる。設定画面に出るパスを使う。
+`PM_VAULT` で保管庫の場所を変えたときは、ソケットも保管庫の隣になる。設定画面に出るパスを使う。`pm vault move` で iCloud Drive などに移したときは、ソケットの場所は変わらない。
 
 `ssh-add -L` や `git` の署名は `~/.ssh/config` を読まないので、シェルの設定で環境変数も渡す。
 
@@ -58,7 +58,7 @@ git config --global commit.gpgsign true
 
 ## 仕組み
 
-- アプリが保管庫の隣に `ssh-agent.sock`（0600）を開く。接続相手の uid が自分と違えば切る
+- アプリが Mac ごとの置き場所（`PM_VAULT` のときは保管庫の隣）に `ssh-agent.sock`（0600）を開く。接続相手の uid が自分と違えば切る
 - OpenSSH のエージェントプロトコルのうち、鍵の一覧（11）と署名（13）に答える。鍵の追加・削除・ロックなど、ほかの要求には失敗（5）を返す
 - 1つの要求は256 KB まで
 - 署名の前に、保管庫のファイルを読み直す。`pm` で足した鍵もすぐに使える

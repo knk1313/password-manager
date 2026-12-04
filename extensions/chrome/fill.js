@@ -93,7 +93,9 @@ export function fillNewPassword(expectedOrigin, password, dryRun) {
   );
   const username = before.length > 0 ? before[before.length - 1].value.trim() : "";
   if (dryRun) {
-    return { filled: 0, username, reason: null };
+    const field = targets[0];
+    const rules = field.getAttribute?.("passwordrules") ?? "";
+    return { filled: 0, username, reason: null, rules, minLength: field.minLength ?? -1, maxLength: field.maxLength ?? -1 };
   }
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   for (const input of targets) {

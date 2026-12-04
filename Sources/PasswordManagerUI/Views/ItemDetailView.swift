@@ -6,16 +6,54 @@ struct ItemDetailView: View {
     @EnvironmentObject var model: AppModel
     let item: Item
     @State var editing = false
+    @State var sharing = false
     @State var confirmingDelete = false
 
     var body: some View {
-        let issues = model.watchtower.issues(for: item.id)
+        let findings = model.watchtower.findings(for: item.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                if !issues.isEmpty {
-                    Label(issues.joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
-                        .foregroundStyle(.orange)
+                if let deletedAt = item.deletedAt, let purgeDate = item.purgeDate {
+                    Label("\(deletedAt.formatted(date: .abbreviated, time: .shortened)) に削除した。\(purgeDate.formatted(date: .abbreviated, time: .omitted)) に完全に消える。", systemImage: "trash")
+                        .foregroundStyle(.secondary)
+                }
+                if !findings.isEmpty {
+                    HStack(spacing: 8) {
+                        Label(findings.map(\.text).joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
+                            .foregroundStyle(.orange)
+                        Menu("無視する") {
+                            ForEach(findings, id: \.kind) { finding in
+                                Button("「\(finding.kind.label)」を出さない") {
+                                    model.setWatchtowerIgnored(item.id, finding.kind, true)
+                                }
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("直せない警告を、この項目だけ Watchtower に出さない")
+                    }
+                }
+                if !item.watchtowerIgnored.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("無視している警告: \(item.watchtowerIgnored.map(\.label).joined(separator: "・"))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("戻す") { model.clearWatchtowerIgnores(item.id) }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
+                }
+                if let breach = model.watchtower.siteBreach[item.id] {
+                    HStack(spacing: 8) {
+                        Text("\(breach.summary)があった。そのあとでこのパスワードを変えていないので、サイトで変えてから保存し直す。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let page = breach.page {
+                            Link("詳しく（\(BreachedSites.source)）", destination: page)
+                                .font(.caption)
+                        }
+                    }
                 }
                 if let site = model.watchtower.twoFactorSite[item.id] {
                     HStack(spacing: 8) {
@@ -48,7 +86,7 @@ struct ItemDetailView: View {
                 }
                 if !item.notes.isEmpty {
                     GroupBox("メモ") {
-                        Text(item.notes)
+                        Text(NotesText.attributed(item.notes))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(4)
@@ -65,16 +103,14 @@ struct ItemDetailView: View {
                         }
                     }
                 }
-                if !item.passwordHistory.isEmpty {
-                    DisclosureGroup("以前のパスワード（\(item.passwordHistory.count)）") {
-                        ForEach(Array(item.passwordHistory.enumerated()), id: \.offset) { _, entry in
-                            FieldRow(
-                                label: entry.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで",
-                                value: entry.value,
-                                concealed: true
-                            )
-                        }
-                    }
+                if !item.valueHistory.isEmpty {
+                    ValueHistorySection(item: item)
+                }
+                if !item.versions.isEmpty {
+                    VersionHistorySection(item: item)
+                }
+                if item.isActive || !model.contents.relatedItems(of: item.id).isEmpty {
+                    RelatedItemsSection(item: item)
                 }
                 metadata
             }
@@ -93,7 +129,7 @@ struct ItemDetailView: View {
                     .help("公開鍵をコピー（⇧⌘C）")
                 } else if !item.password.isEmpty && item.category != .sshKey {
                     Button {
-                        model.copy(item.password)
+                        model.copy(item.password, from: item.id)
                     } label: {
                         Label("パスワードをコピー", systemImage: "key")
                     }
@@ -102,25 +138,59 @@ struct ItemDetailView: View {
                 }
                 if let totp = TOTPConfiguration(parsing: item.totp) {
                     Button {
-                        model.copy(totp.code(at: Date()))
+                        model.copy(totp.code(at: Date()), from: item.id)
                     } label: {
                         Label("ワンタイムパスワードをコピー", systemImage: "clock")
                     }
                     .keyboardShortcut("c", modifiers: [.command, .option])
                     .help("ワンタイムパスワードをコピー（⌥⌘C）")
                 }
-                if item.isArchived {
+                if item.isDeleted {
+                    Button {
+                        model.restoreFromTrash(item.id)
+                    } label: {
+                        Label("元に戻す", systemImage: "arrow.uturn.backward")
+                    }
+                    Button(role: .destructive) {
+                        confirmingDelete = true
+                    } label: {
+                        Label("完全に削除", systemImage: "trash.slash")
+                    }
+                } else if item.isArchived {
                     Button {
                         model.setArchived(item.id, false)
                     } label: {
                         Label("戻す", systemImage: "arrow.uturn.backward")
                     }
                     Button(role: .destructive) {
-                        confirmingDelete = true
+                        model.moveToTrash(item.id)
                     } label: {
-                        Label("完全に削除", systemImage: "trash")
+                        Label("削除", systemImage: "trash")
                     }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .help("削除（⌘⌫）")
                 } else {
+                    if ItemShare.canShare(item) {
+                        Button {
+                            sharing = true
+                        } label: {
+                            Label("共有ファイルを作る", systemImage: "square.and.arrow.up")
+                        }
+                        .help("合言葉で暗号化した共有ファイルを作る")
+                    }
+                    let referenceFields = model.contents.referenceFields(for: item)
+                    if !referenceFields.isEmpty {
+                        Menu {
+                            ForEach(referenceFields, id: \.field) { field in
+                                Button(field.label) {
+                                    model.copy(model.contents.reference(for: item, field: field.field).description)
+                                }
+                            }
+                        } label: {
+                            Label("参照をコピー", systemImage: "link")
+                        }
+                        .help(".env や pm run に書く参照（pm://項目/フィールド）をコピーする")
+                    }
                     Button {
                         editing = true
                     } label: {
@@ -128,11 +198,22 @@ struct ItemDetailView: View {
                     }
                     .keyboardShortcut("e", modifiers: .command)
                     .help("編集（⌘E）")
+                    Button(role: .destructive) {
+                        model.moveToTrash(item.id)
+                    } label: {
+                        Label("削除", systemImage: "trash")
+                    }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .help("削除（⌘⌫）")
                 }
             }
         }
         .sheet(isPresented: $editing) {
             ItemEditView(item: item, isNew: false)
+                .environmentObject(model)
+        }
+        .sheet(isPresented: $sharing) {
+            ShareFileView(item: item)
                 .environmentObject(model)
         }
         .confirmationDialog("「\(item.title)」を完全に削除しますか？", isPresented: $confirmingDelete) {
@@ -144,19 +225,16 @@ struct ItemDetailView: View {
 
     var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: item.category.symbolName)
-                .font(.title)
-                .frame(width: 48, height: 48)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            ItemIcon(item: item, size: 48)
             VStack(alignment: .leading) {
                 Text(item.title)
                     .font(.title.bold())
                     .textSelection(.enabled)
-                Text(item.category.displayName)
+                Text(model.contents.folders.isEmpty ? item.category.displayName : "\(item.category.displayName)・\(model.contents.folderName(of: item))")
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if !item.isArchived {
+            if item.isActive {
                 Button {
                     model.toggleFavorite(item.id)
                 } label: {
@@ -173,12 +251,34 @@ struct ItemDetailView: View {
     @ViewBuilder
     var fields: some View {
         let hasFields = !item.username.isEmpty || !item.password.isEmpty || !item.urls.isEmpty
-            || !item.totp.isEmpty || !item.customFields.isEmpty
+            || !item.totp.isEmpty || !item.customFields.isEmpty || item.signInWith != nil || item.passkey != nil
         if hasFields {
             GroupBox {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let signIn = item.signInWith {
+                        HStack {
+                            FieldRow(label: "サインイン", value: signIn.displayText)
+                            if let login = model.contents.providerLogin(for: item) {
+                                Button("\(signIn.provider.displayName) の項目") { model.selectedItemID = login.id }
+                                    .buttonStyle(.link)
+                            }
+                        }
+                        Divider()
+                    }
                     if !item.username.isEmpty {
                         FieldRow(label: "ユーザー名", value: item.username)
+                        Divider()
+                    }
+                    if let passkey = item.passkey {
+                        HStack {
+                            Image(systemName: "person.badge.key")
+                                .foregroundStyle(.secondary)
+                            FieldRow(label: "パスキー（\(passkey.rpID)）", value: passkey.displayName)
+                        }
+                        Text("作成: \(passkey.createdAt.formatted(date: .abbreviated, time: .omitted))。Chrome 拡張からサインインに使う")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 6)
                         Divider()
                     }
                     if item.category == .sshKey {
@@ -196,7 +296,7 @@ struct ItemDetailView: View {
                         FieldRow(label: "秘密鍵", value: item.password, concealed: true, monospaced: true)
                         Divider()
                     } else if !item.password.isEmpty {
-                        FieldRow(label: item.category == .apiCredential ? "認証情報" : "パスワード", value: item.password, concealed: true)
+                        FieldRow(label: item.category.passwordLabel, value: item.password, concealed: true)
                         StrengthMeter(password: item.password)
                             .padding(.bottom, 6)
                         Divider()
@@ -209,12 +309,55 @@ struct ItemDetailView: View {
                         FieldRow(label: "ウェブサイト", value: url, openURL: URL(string: url))
                         Divider()
                     }
-                    ForEach(item.customFields) { field in
-                        FieldRow(label: field.label, value: field.value, concealed: field.concealed, monospaced: true)
+                    ForEach(item.fieldGroups, id: \.section) { group in
+                        if !group.section.isEmpty {
+                            Text(group.section)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 8)
+                        }
+                        ForEach(group.fields) { field in
+                            FieldRow(label: field.label, value: field.value, concealed: field.concealed, monospaced: true)
+                            Divider()
+                        }
+                    }
+                    if let connection = item.databaseURL {
+                        FieldRow(label: "接続URL", value: connection, concealed: true, monospaced: true)
                         Divider()
                     }
                 }
                 .padding(.horizontal, 4)
+            }
+        }
+        let linked = model.contents.itemsSigningIn(with: item)
+        if !linked.isEmpty {
+            GroupBox("このアカウントでサインインするサービス（\(linked.count)）") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(linked) { service in
+                        Button {
+                            model.selectedItemID = service.id
+                        } label: {
+                            Label(service.title, systemImage: service.category.symbolName)
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            }
+        }
+        if let payload = item.wifiQRPayload, let image = QRCodeImage.make(payload) {
+            GroupBox("参加用の QR コード") {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(nsImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 160, height: 160)
+                    Text("iPhone や Android のカメラで読むと、このネットワークに参加できる。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(4)
             }
         }
     }
@@ -223,6 +366,9 @@ struct ItemDetailView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("作成: \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
             Text("更新: \(item.updatedAt.formatted(date: .abbreviated, time: .shortened))")
+            if !item.urls.isEmpty && item.autofill != .anywhere {
+                Text("Chrome での入力: \(item.autofill.shortLabel)")
+            }
             if let expiry = item.expiresAt {
                 Text("期限: \(Expiry.describe(expiry, at: Date()))")
                     .foregroundStyle(Expiry.status(of: expiry, at: Date()) == .valid ? Color.secondary : Color.orange)
@@ -243,6 +389,7 @@ struct ItemEditView: View {
     @State var tagsText: String
     @State var showGenerator = false
     @State var attachmentError: String?
+    @State var otpProblem: String?
     let isNew: Bool
 
     init(item: Item, isNew: Bool) {
@@ -269,14 +416,34 @@ struct ItemEditView: View {
             Form {
                 Section {
                     TextField("タイトル", text: $draft.title)
-                    if draft.category == .login || draft.category == .apiCredential {
+                    if !model.contents.folders.isEmpty {
+                        Picker("フォルダ", selection: $draft.folderID) {
+                            Text(Folder.personalName).tag(UUID?.none)
+                            ForEach(model.contents.sortedFolders) { folder in
+                                Text(folder.name).tag(UUID?.some(folder.id))
+                            }
+                        }
+                    }
+                    if draft.category == .login {
+                        signInSection
+                    }
+                    if let passkey = draft.passkey {
+                        HStack {
+                            Label("パスキー（\(passkey.rpID)・\(passkey.displayName)）", systemImage: "person.badge.key")
+                            Spacer()
+                            Button("外す", role: .destructive) { draft.passkey = nil }
+                                .help("保存すると、このパスキーでサインインできなくなる。サイトの設定からも消しておく")
+                        }
+                    }
+                    if [.login, .apiCredential, .database, .server].contains(draft.category) && draft.signInWith == nil {
                         TextField("ユーザー名", text: $draft.username)
                     }
                     if draft.category == .sshKey {
                         sshKeySection
-                    } else if draft.category != .secureNote && draft.category != .document && !ItemTemplate.isForm(draft.category) {
+                    } else if draft.category != .secureNote && draft.category != .document && !ItemTemplate.isForm(draft.category)
+                                && draft.signInWith == nil {
                         HStack {
-                            RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
+                            RevealableField(title: draft.category.passwordLabel, text: $draft.password)
                             Button {
                                 showGenerator = true
                             } label: {
@@ -287,6 +454,7 @@ struct ItemEditView: View {
                             .popover(isPresented: $showGenerator, arrowEdge: .trailing) {
                                 GeneratorView(useLabel: "使う") { value in
                                     draft.password = value
+                                    model.rememberGenerated(value, site: draft.urls.first { !$0.isEmpty })
                                     showGenerator = false
                                 }
                                 .environmentObject(model)
@@ -314,6 +482,11 @@ struct ItemEditView: View {
                             }
                         }
                         Button("URL を足す") { draft.urls.append("") }
+                        Picker("Chrome での入力", selection: $draft.autofill) {
+                            ForEach(AutofillBehavior.allCases, id: \.self) { behavior in
+                                Text(behavior.label).tag(behavior)
+                            }
+                        }
                     }
                     Section("ワンタイムパスワード") {
                         TextField("otpauth:// の URI か、設定用の鍵", text: $draft.totp)
@@ -321,11 +494,22 @@ struct ItemEditView: View {
                         if !draft.totp.isEmpty && TOTPConfiguration(parsing: draft.totp) == nil {
                             Text("読み取れない形です").font(.caption).foregroundStyle(.red)
                         }
+                        HStack {
+                            Button("画面の QR コードを読む") { readOneTimeCode(texts: nil) }
+                                .help("サイトの設定画面に出ている QR コードを、画面から読み取る（初回は画面収録の許可が要る）")
+                            Button("コピーした画像から読む") { readOneTimeCode(texts: QRCodeReader.scanPasteboard()) }
+                        }
+                        if let otpProblem {
+                            Text(otpProblem).font(.caption).foregroundStyle(.red)
+                        }
                     }
                 }
                 Section("フィールド") {
                     ForEach(draft.customFields) { field in
                         HStack {
+                            TextField("セクション", text: fieldBinding(field.id, \.section))
+                                .frame(maxWidth: 100)
+                                .help("同じセクション名のフィールドを、詳細でまとめて見出しの下に出す")
                             TextField("名前", text: fieldBinding(field.id, \.label))
                                 .frame(maxWidth: 160)
                             if field.concealed {
@@ -410,7 +594,57 @@ struct ItemEditView: View {
         .frame(minWidth: 520, idealWidth: 560, minHeight: 560, idealHeight: 640)
     }
 
+    var signInProvider: Binding<SignInProvider?> {
+        Binding(
+            get: { draft.signInWith?.provider },
+            set: { provider in
+                guard let provider else {
+                    draft.signInWith = nil
+                    return
+                }
+                let account = draft.signInWith?.account ?? model.contents.accountSuggestions(for: provider).first ?? ""
+                draft.signInWith = SignInWith(provider: provider, account: account)
+                draft.password = ""
+                draft.username = ""
+            }
+        )
+    }
+
+    var signInAccount: Binding<String> {
+        Binding(
+            get: { draft.signInWith?.account ?? "" },
+            set: { draft.signInWith?.account = $0 }
+        )
+    }
+
     @ViewBuilder
+    var signInSection: some View {
+        Picker("サインイン方法", selection: signInProvider) {
+            Text("パスワード").tag(SignInProvider?.none)
+            ForEach(SignInProvider.allCases) { provider in
+                Text(provider.displayName).tag(SignInProvider?.some(provider))
+            }
+        }
+        if let provider = draft.signInWith?.provider {
+            HStack {
+                TextField("\(provider.displayName) のアカウント", text: signInAccount)
+                let suggestions = model.contents.accountSuggestions(for: provider)
+                if !suggestions.isEmpty {
+                    Menu {
+                        ForEach(suggestions, id: \.self) { account in
+                            Button(account) { draft.signInWith?.account = account }
+                        }
+                    } label: {
+                        Image(systemName: "person.crop.circle.badge.checkmark")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("保管庫にあるアカウントから選ぶ")
+                }
+            }
+        }
+    }
+
     var sshKeySection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("秘密鍵（OpenSSH 形式）").font(.caption).foregroundStyle(.secondary)
@@ -493,6 +727,21 @@ struct ItemEditView: View {
         }
     }
 
+    func readOneTimeCode(texts: [String]?) {
+        otpProblem = nil
+        let current = draft
+        Task {
+            do {
+                let account = try await model.scanOneTimeCode(for: current, texts: texts)
+                draft.totp = account.uri
+                if draft.title.isEmpty { draft.title = account.displayName }
+                if draft.username.isEmpty && draft.category == .login { draft.username = account.name }
+            } catch {
+                otpProblem = error.localizedDescription
+            }
+        }
+    }
+
     func chooseFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
@@ -522,5 +771,186 @@ struct ItemEditView: View {
         item.tags = tagsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         model.save(item)
         dismiss()
+    }
+}
+
+struct ValueHistorySection: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var pending: FieldHistoryEntry?
+
+    var body: some View {
+        DisclosureGroup("以前の値（\(item.valueHistory.count)）") {
+            ForEach(Array(item.valueHistory.enumerated()), id: \.offset) { _, entry in
+                HStack(alignment: .firstTextBaseline) {
+                    FieldRow(
+                        label: entry.displayLabel + "・" + entry.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで",
+                        value: entry.value,
+                        concealed: true
+                    )
+                    if item.isActive {
+                        Button("戻す") { pending = entry }
+                            .help("この値に戻す（いまの値も履歴に残る）")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "\(pending?.displayLabel ?? "")を前の値に戻しますか？",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { entry in
+            Button("戻す") { model.restoreValue(entry, of: item.id) }
+        } message: { _ in
+            Text("いまの値は「以前の値」に残ります。")
+        }
+    }
+}
+
+struct VersionHistorySection: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var pending: ItemVersion?
+
+    var body: some View {
+        DisclosureGroup("以前の内容（\(item.versions.count)）") {
+            ForEach(Array(item.versions.enumerated()), id: \.offset) { _, version in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(version.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(version.title)
+                        if !version.username.isEmpty {
+                            Text(version.username).foregroundStyle(.secondary)
+                        }
+                        let changed = version.changes(comparedWith: item)
+                        if !changed.isEmpty {
+                            Text("いまと違う: " + changed.joined(separator: "・"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if item.isActive && !version.changes(comparedWith: item).isEmpty {
+                        Button("戻す") { pending = version }
+                            .help("タイトル・ユーザー名・URL・メモ・タグをこの内容に戻す（いまの内容も残る）")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "\(item.title) をこの内容に戻しますか？",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { version in
+            Button("戻す") { model.restoreVersion(version, of: item.id) }
+        } message: { _ in
+            Text("パスワードなどの値はそのままです。いまの内容は「以前の内容」に残ります。")
+        }
+    }
+}
+
+enum NotesText {
+    static func attributed(_ notes: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        guard var text = try? AttributedString(markdown: notes, options: options) else { return AttributedString(notes) }
+        for run in text.runs {
+            guard let link = run.link else { continue }
+            let scheme = link.scheme?.lowercased()
+            if scheme != "https" && scheme != "http" && scheme != "mailto" {
+                text[run.range].link = nil
+            }
+        }
+        return text
+    }
+}
+
+struct RelatedItemsSection: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var picking = false
+
+    var body: some View {
+        let related = model.contents.relatedItems(of: item.id)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("関連する項目")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if item.isActive {
+                    Button("つなぐ…") { picking = true }
+                        .buttonStyle(.borderless)
+                        .help("サーバーと SSH キーのように、一緒に使う項目をつなぐ")
+                }
+            }
+            ForEach(related) { other in
+                HStack {
+                    Button {
+                        model.open(other.id)
+                    } label: {
+                        Label(other.title.isEmpty ? "（無題）" : other.title, systemImage: other.category.symbolName)
+                    }
+                    .buttonStyle(.link)
+                    Text(other.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        model.unlink(item.id, other.id)
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("つながりを外す")
+                }
+            }
+        }
+        .sheet(isPresented: $picking) {
+            RelatedItemPicker(item: item)
+                .environmentObject(model)
+        }
+    }
+}
+
+struct RelatedItemPicker: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) var dismiss
+    let item: Item
+    @State var query = ""
+
+    var candidates: [Item] {
+        let linked = Set(item.relatedIDs)
+        return model.contents.activeItems
+            .filter { $0.id != item.id && !linked.contains($0.id) && $0.matches(query) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(item.title) につなぐ項目")
+                .font(.headline)
+            TextField("検索", text: $query)
+                .textFieldStyle(.roundedBorder)
+            List(candidates) { other in
+                Button {
+                    model.link(item.id, other.id)
+                    dismiss()
+                } label: {
+                    ItemRow(item: other)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(minHeight: 260)
+            HStack {
+                Spacer()
+                Button("閉じる") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }

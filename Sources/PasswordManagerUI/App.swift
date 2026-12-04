@@ -66,6 +66,14 @@ struct RootView: View {
         } message: {
             Text(model.exportMessage ?? "")
         }
+        .alert("別の Mac の変更をまとめました", isPresented: Binding(
+            get: { model.syncMessage != nil },
+            set: { if !$0 { model.syncMessage = nil } }
+        )) {
+            Button("OK") { model.syncMessage = nil }
+        } message: {
+            Text(model.syncMessage ?? "")
+        }
         .sheet(isPresented: $model.showingExport) {
             ExportView()
                 .environmentObject(model)
@@ -87,12 +95,41 @@ struct VaultCommands: Commands {
                 .disabled(model.phase != .unlocked)
             Button("緊急キットを表示…") { model.showEmergencyKit() }
                 .disabled(model.phase != .unlocked)
+            Divider()
+            Button("項目を複製") {
+                if let item = model.selectedItem { model.duplicate(item.id) }
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            .disabled(model.phase != .unlocked || model.selectedItem.map(\.isDeleted) != false)
+            Button("パスワードを大きく表示") {
+                if let item = model.selectedItem { model.showLargeType("\(item.title) のパスワード", item.password) }
+            }
+            .keyboardShortcut("y", modifiers: [.command, .shift])
+            .disabled(model.phase != .unlocked || (model.selectedItem?.password.isEmpty ?? true) || model.selectedItem?.category == .sshKey)
         }
         CommandGroup(after: .importExport) {
             Button("パスワードを CSV から読み込む…") { chooseCSV() }
                 .disabled(model.phase != .unlocked)
+            Button("1Password から読み込む…") { choose1PUX() }
+                .disabled(model.phase != .unlocked)
             Button("保管庫を書き出す…") { model.showingExport = true }
                 .disabled(model.phase != .unlocked)
+            Button("共有ファイルを開く…") { model.showingReceiveShare = true }
+                .disabled(model.phase != .unlocked)
+            Button("認証アプリの QR コードを画面から取り込む") {
+                Task { await model.importOneTimeCodes() }
+            }
+            .disabled(model.phase != .unlocked)
+        }
+    }
+
+    func choose1PUX() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: OnePUXImporter.fileExtension) ?? .data]
+        panel.allowsMultipleSelection = false
+        panel.message = "1Password の「書き出す」で 1PUX を選んで作ったファイルを選ぶ"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.import1PUX(from: url)
         }
     }
 
@@ -125,7 +162,7 @@ struct MenuBarContent: View {
             openWindow(id: "generator")
         }
         Button("パスワードを作ってコピー") {
-            model.copy(PasswordGenerator.generate(GeneratorOptions()))
+            model.copyGenerated(PasswordGenerator.generate(GeneratorOptions()))
         }
         if model.phase == .unlocked {
             Button("ロック") { model.lock() }

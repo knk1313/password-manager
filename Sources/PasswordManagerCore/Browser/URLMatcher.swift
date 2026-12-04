@@ -1,5 +1,27 @@
 import Foundation
 
+public enum AutofillBehavior: String, Codable, CaseIterable, Sendable {
+    case anywhere
+    case host
+    case never
+
+    public var label: String {
+        switch self {
+        case .anywhere: return "このサイトのどこでも入力する"
+        case .host: return "このホストだけで入力する"
+        case .never: return "このサイトでは入力しない"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .anywhere: return "サイト全体"
+        case .host: return "このホストだけ"
+        case .never: return "入力しない"
+        }
+    }
+}
+
 public enum URLMatcher {
     struct Parsed: Equatable {
         var scheme: String
@@ -30,20 +52,23 @@ public enum URLMatcher {
         return page.scheme == "https"
     }
 
-    public static func matches(_ item: Item, pageURL: String) -> Bool {
+    public static func matches(_ item: Item, pageURL: String, forFilling: Bool = true) -> Bool {
         guard isFillable(pageURL), let page = parse(pageURL) else { return false }
+        if forFilling && item.autofill == .never { return false }
+        let exactHost = item.autofill == .host
         for text in item.urls {
             guard let saved = parse(text), saved.scheme == "https" || saved.scheme == "http" else { continue }
-            guard page.host == saved.host || page.host.hasSuffix("." + saved.host) else { continue }
+            let sameHost = page.host == saved.host
+            guard sameHost || (!exactHost && page.host.hasSuffix("." + saved.host)) else { continue }
             if saved.scheme == "https" && page.scheme != "https" { continue }
             return true
         }
         return false
     }
 
-    public static func items(in contents: VaultContents, for pageURL: String) -> [Item] {
-        contents.activeItems
-            .filter { matches($0, pageURL: pageURL) }
+    public static func items(in contents: VaultContents, for pageURL: String, forFilling: Bool = true) -> [Item] {
+        contents.browserItems
+            .filter { matches($0, pageURL: pageURL, forFilling: forFilling) }
             .sorted {
                 if $0.favorite != $1.favorite { return $0.favorite }
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending

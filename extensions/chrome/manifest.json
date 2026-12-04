@@ -1,11 +1,42 @@
 {
   "manifest_version": 3,
   "name": "Password Manager",
-  "description": "Password Manager アプリの保管庫から、ログイン画面にユーザー名とパスワードを、購入画面にカードと住所を入れる",
+  "description": "Password Manager アプリの保管庫から、ログイン画面にユーザー名とパスワードを、購入画面にカードと住所を入れ、パスキーを作って使う",
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxRdHjif1BKlJdvCCzRDF0hSOQCFZAzvkH7A8uW9i/LAgKU4xUkiWOM9P7YD0POtC+wSIbLq6cFFM7QOdxCsMXjDjH8whIk0YAN87u/pNmjuOyegT735qbE7ox40HfaVNmqX6yW9t5wDXrLle6IP3lZDTLwI4CC+0QTKpZdQdD3pv+PlwYBeMv9PglELDo+Dzrsadb8UG7+TKXiTbOyulHZvxK8c4c4ZnlwQ8BuaU9ciJmDj1S1zyy+9qCcDcMyLLNkEwDnWald6nswupw0ojaUtdqhz8VPbmINtZr1MnLdyTSHUNSomXgLcrKBiBErCdanq1kd+dBM2VYGIDeDbmsQIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["nativeMessaging", "activeTab", "scripting"],
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "passkey-page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "passkey-content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
   "action": {
     "default_title": "Password Manager",
     "default_popup": "popup.html"
@@ -16,6 +47,13 @@
         "default": "Ctrl+Shift+X",
         "mac": "Command+Shift+X"
       }
+    },
+    "fill-login": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "このページのログインを入れる（合う項目が1つのとき）"
     }
   }
 }

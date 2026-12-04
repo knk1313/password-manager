@@ -18,16 +18,32 @@ extension BiometricAuthenticator {
 }
 
 public struct SystemBiometrics: BiometricAuthenticator {
-    public init() {}
+    let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var policy: LAPolicy {
+        defaults.bool(forKey: SettingsKey.appleWatch) ? .deviceOwnerAuthenticationWithBiometricsOrWatch : .deviceOwnerAuthenticationWithBiometrics
+    }
+
+    public static var touchIDAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
+    public static var watchAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithWatch, error: nil)
+    }
 
     public var isAvailable: Bool {
-        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        LAContext().canEvaluatePolicy(policy, error: nil)
     }
 
     public func authenticate(reason: String) async throws {
         let context = LAContext()
         context.localizedFallbackTitle = ""
-        _ = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+        _ = try await context.evaluatePolicy(policy, localizedReason: reason)
     }
 
     public func authorize(reason: String) async throws {
@@ -192,5 +208,54 @@ public enum AutoType {
             event.post(tap: .cghidEventTap)
             usleep(6_000)
         }
+    }
+}
+
+public struct SecretAsk: Equatable, Sendable {
+    public var requester: String
+    public var command: String
+    public var item: String
+    public var field: String
+    public var note: String?
+    public var replacing: Bool
+
+    public init(requester: String, command: String, item: String, field: String, note: String?, replacing: Bool) {
+        self.requester = requester
+        self.command = command
+        self.item = item
+        self.field = field
+        self.note = note
+        self.replacing = replacing
+    }
+
+    public var title: String {
+        "\(requester) が「\(item)」の \(field) を求めている"
+    }
+
+    public var detail: String {
+        var lines = ["「\(command)」からの求め。"]
+        if let note, !note.isEmpty { lines.append("エージェントが書いた理由: \(note)") }
+        lines.append(replacing ? "いまの値を上書きする（前の値は履歴に残る）。" : "入れた値は保管庫に保存する。")
+        lines.append("エージェントには値でなく参照だけを返す。マスターパスワードはここに入れない。")
+        return lines.joined(separator: "\n")
+    }
+}
+
+public enum SecretPrompt {
+    @MainActor
+    public static func ask(_ ask: SecretAsk) async -> String? {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = ask.title
+        alert.informativeText = ask.detail
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = ask.field
+        alert.accessoryView = field
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "断る")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 }

@@ -1,4 +1,6 @@
-import { fillForm, fillNewPassword, fillPage, generatePassword, readLogin } from "./fill.js";
+import { fillForm, fillNewPassword, fillPage, readLogin } from "./fill.js";
+import { generateWithRules, parsePasswordRules } from "./rules.js";
+import { copyCodeAfterFill } from "./code.js";
 
 const HOST = "com.knk1313.password_manager";
 const site = document.getElementById("site");
@@ -43,6 +45,12 @@ async function fill(tab, item) {
     show(outcome?.reason === "origin" ? "ページが変わったので入れませんでした" : "入力欄が見つかりませんでした");
     return;
   }
+  const copied = await copyCodeAfterFill(ask, tab.url, item.id, response.credentials, outcome);
+  if (copied) {
+    show(copied);
+    setTimeout(() => window.close(), 1500);
+    return;
+  }
   window.close();
 }
 
@@ -83,10 +91,16 @@ async function saveTyped(tab) {
 
 async function generate(tab) {
   const origin = new URL(tab.url).origin;
-  const password = generatePassword();
-  const check = await run(tab, fillNewPassword, [origin, password, true]);
+  const check = await run(tab, fillNewPassword, [origin, "", true]);
   if (!check || check.reason) {
     show(check?.reason === "origin" ? "ページが変わったので入れませんでした" : "パスワード欄が見つかりませんでした");
+    return;
+  }
+  let password;
+  try {
+    password = generateWithRules(parsePasswordRules(check.rules), check);
+  } catch (error) {
+    show(`${error.message}。pm gen --rules で決まりを変えて作ってください`);
     return;
   }
   show("新しいパスワードを保存しています…");
@@ -116,6 +130,10 @@ function guard(task) {
   };
 }
 
+function signInHint(item) {
+  return `${item.title} は ${item.signInWith} でサインインします。ページのサインインのボタンから選んでください`;
+}
+
 function render(tab, items, target, onPick) {
   for (const item of items) {
     const row = document.createElement("li");
@@ -124,13 +142,15 @@ function render(tab, items, target, onPick) {
     title.className = "title";
     title.textContent = item.title;
     button.append(title);
-    if (item.username) {
+    const detail = item.signInWith ?? item.username;
+    if (detail) {
       const username = document.createElement("span");
       username.className = "username";
-      username.textContent = item.username;
+      username.textContent = detail;
       button.append(username);
     }
-    button.addEventListener("click", () => onPick(tab, item).catch((error) => show(String(error.message ?? error))));
+    const pick = item.signInWith ? async () => show(signInHint(item)) : onPick;
+    button.addEventListener("click", () => pick(tab, item).catch((error) => show(String(error.message ?? error))));
     row.append(button);
     target.append(row);
   }

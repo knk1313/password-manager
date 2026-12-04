@@ -6,17 +6,17 @@
 
 - **Two-Secret Key Derivation**：マスターパスワード（前後の空白を取り NFKD）を PBKDF2-HMAC-SHA256 650,000回で引き延ばし、Secret Key を HKDF したものと XOR して AUK にする。AUK で鍵の束を包み、保管庫の鍵は乱数（[Security Design](https://agilebits.github.io/security-design/deepKeys.html)）→ 採った
 - **Secret Key**：128ビット強の乱数を、紛らわしい文字を除いた31種の文字で表す。サーバーが漏れても総当たりできなくする仕組みで、端末が乗っ取られたときは守れない（[apsk](https://agilebits.github.io/security-design/apsk.html)）→ 採った。クラウドに同期しないこのアプリでは、保管庫のファイルがバックアップなどで外に出たときに効く
-- **緊急キット**：Secret Key を印刷し、マスターパスワードは手で書く欄にする → 採った（表示のみ。PDF は今後）
+- **緊急キット**：Secret Key を印刷し、マスターパスワードは手で書く欄にする → 採った（印刷用の PDF も出せる）
 - **項目の暗号化**：概要（名前、URL、タグ）も詳細も暗号化する → 採った（全体を1つの暗号文にする）
 - **Touch ID（Mac）**：Secure Enclave の鍵で包んだ秘密をディスクに置き、決めた時間が過ぎるか指紋が変わると消す（[サポート](https://support.1password.com/touch-id-apple-watch-security-mac/)）→ 同じことには App ID の署名が要るため、まずはアプリが動いている間だけ使う方式にする
 - **自動ロック**：スリープ・画面ロック・無操作の時間でロック（[サポート](https://support.1password.com/unlock-auto-lock/)）→ 採る
 - **クリップボード**：90秒で消す（既定でオン）（[サポート](https://support.1password.com/copy-passwords)）→ 採った
 - **Quick Access**：⌥⌘\ で開く検索窓から、コピーや自動入力をする（[サポート](https://support.1password.com/quick-access/)）→ 採る（自動入力は除く）
-- **Watchtower**：弱い・使い回し・http・期限切れを手元で調べる。漏洩の確認は SHA-1 の先頭5文字だけを Have I Been Pwned に送る（[サポート](https://support.1password.com/watchtower-privacy/)）→ 採った
+- **Watchtower**：弱い・使い回し・http・期限切れを手元で調べる。漏洩の確認は SHA-1 の先頭5文字だけを Have I Been Pwned に送る（[サポート](https://support.1password.com/watchtower-privacy/)）→ 採った。漏えいがあったサイトは、鍵の要らない一覧（[API](https://haveibeenpwned.com/API/v3)、CC BY 4.0）を丸ごと取って手元で照らす
 - **項目の種類**：ログイン、パスワード、セキュアノート、API クレデンシャル、クレジットカード、ID、SSH 鍵など22種。カスタムフィールドとセクション（[サポート](https://support.1password.com/item-categories)）→ まず4種とカスタムフィールド
-- **アーカイブと削除**：アーカイブ、最近削除（30日）、完全に削除。項目の履歴（[サポート](https://support.1password.com/archive-delete-items/)）→ アーカイブとパスワードの履歴を採った
-- **CLI の参照**：`op://保管庫/項目/[セクション/]フィールド`、`?attribute=otp`、`op run`・`op inject`（[参照の書き方](https://www.1password.dev/cli/secret-reference-syntax.md)）→ `pm://項目/フィールド` と `pm run` にした。保管庫は1つなので省く
-- **SSH エージェント**：秘密鍵を外に出さず、署名のたびにアプリで承認する → 今後
+- **アーカイブと削除**：アーカイブ、最近削除（30日）、完全に削除。項目の履歴（[サポート](https://support.1password.com/archive-delete-items/)）→ アーカイブ、最近削除（30日）を採った。履歴はパスワードに加え、隠すフィールドとワンタイムパスワードの前の値も残し、戻せるようにした
+- **CLI の参照**：`op://保管庫/項目/[セクション/]フィールド`、`?attribute=otp`、`op run`・`op inject`（[参照の書き方](https://www.1password.dev/cli/secret-reference-syntax.md)）→ `pm://[フォルダ/]項目/フィールド` と `pm run` にした。保管庫は1つにし、1Password の保管庫にあたるものはフォルダにした
+- **SSH エージェント**：秘密鍵を外に出さず、署名のたびにアプリで承認する → 採った
 
 ## ほかのツール
 
@@ -33,7 +33,7 @@
   - KDF の設定が認証されておらず、反復回数を1や3に下げられる
   - MAC のない古いモードに落とせる
   - 完全性がフィールドごとで保管庫全体ではないため、切り貼りや巻き戻しができる
-  - → 全体を1つの AEAD にし、ヘッダー（KDF の設定を含む）を関連データにして、下限を手元で強制する。知らない版は開かない。巻き戻しの検出は今後
+  - → 全体を1つの AEAD にし、ヘッダー（KDF の設定を含む）を関連データにして、下限を手元で強制する。知らない版は開かない。巻き戻しは前に開いた版を覚えて検出する
 
 ## 鍵導出の強さ
 

@@ -34,6 +34,7 @@ final class QuickAccessController {
             rootView: QuickAccessView(
                 close: { [weak self] in self?.close() },
                 targetName: target?.localizedName,
+                targetApp: target?.bundleIdentifier,
                 fill: { [weak self] item in
                     guard let self else { return "入力できませんでした" }
                     return self.fill(item)
@@ -61,6 +62,7 @@ final class QuickAccessController {
             AutoType.askForTrust()
             return "システム設定の「アクセシビリティ」で Password Manager を許可してから、もう一度押してください"
         }
+        model.markUsed(item.id, app: target.bundleIdentifier)
         close()
         NSApp.hide(nil)
         _ = target.activate()
@@ -96,13 +98,16 @@ struct QuickAccessView: View {
     @EnvironmentObject var model: AppModel
     let close: () -> Void
     var targetName: String? = nil
+    var targetApp: String? = nil
     var fill: (Item) -> String? = { _ in nil }
     @State var query = ""
     @State var selection = 0
     @State var copiedMessage: String?
     @FocusState var searchFocused: Bool
 
-    var results: [Item] { Array(model.quickAccessItems(query: query).prefix(50)) }
+    var results: [Item] { Array(model.quickAccessItems(query: query, app: targetApp).prefix(50)) }
+
+    var rememberedID: UUID? { model.rememberedItem(forApp: targetApp) }
 
     var body: some View {
         Group {
@@ -145,8 +150,13 @@ struct QuickAccessView: View {
             } else {
                 ScrollViewReader { proxy in
                     List(Array(results.enumerated()), id: \.element.id) { index, item in
-                        QuickAccessRow(item: item, selected: index == selection)
+                        QuickAccessRow(item: item, selected: index == selection, rememberedFor: item.id == rememberedID ? targetName : nil)
                             .id(index)
+                            .contextMenu {
+                                if item.id == rememberedID, let targetApp {
+                                    Button("\(targetName ?? "このアプリ") で先に出すのをやめる") { model.forgetApp(targetApp) }
+                                }
+                            }
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 selection = index
@@ -165,6 +175,7 @@ struct QuickAccessView: View {
                     Text("↩ パスワード").foregroundStyle(.secondary)
                     Text("⇧↩ ユーザー名").foregroundStyle(.secondary)
                     Text("⌥↩ ワンタイム").foregroundStyle(.secondary)
+                    Text("⌃↩ サイトを開く").foregroundStyle(.secondary)
                     if let targetName {
                         Text("⌘↩ \(targetName) に入力").foregroundStyle(.secondary)
                     }
@@ -189,6 +200,8 @@ struct QuickAccessView: View {
             copy(\.username, label: "ユーザー名")
         } else if flags.contains(.option) {
             copyOneTimeCode()
+        } else if flags.contains(.control) {
+            openSite()
         } else {
             copyPassword()
         }
@@ -208,6 +221,10 @@ struct QuickAccessView: View {
             finish("\(item.title) の公開鍵をコピーした")
             return
         }
+        if let item = current, let signIn = item.signInWith {
+            copiedMessage = "\(item.title) は \(signIn.displayText) でサインインする"
+            return
+        }
         copy(\.password, label: "パスワード")
     }
 
@@ -218,8 +235,20 @@ struct QuickAccessView: View {
             copiedMessage = "\(label)がありません"
             return
         }
-        model.copy(value)
+        model.copy(value, from: item.id)
         finish("\(item.title) の\(label)をコピーした")
+    }
+
+    func openSite() {
+        guard let item = current,
+              let url = item.urls.lazy.compactMap({ URL(string: $0) }).first(where: { ["https", "http"].contains($0.scheme?.lowercased() ?? "") })
+        else {
+            copiedMessage = "開ける URL がありません"
+            return
+        }
+        model.markUsed(item.id)
+        close()
+        NSWorkspace.shared.open(url)
     }
 
     func copyOneTimeCode() {
@@ -227,7 +256,7 @@ struct QuickAccessView: View {
             copiedMessage = "ワンタイムパスワードがありません"
             return
         }
-        model.copy(totp.code(at: Date()))
+        model.copy(totp.code(at: Date()), from: item.id)
         finish("\(item.title) のワンタイムパスワードをコピーした")
     }
 
@@ -243,11 +272,11 @@ struct QuickAccessView: View {
 struct QuickAccessRow: View {
     let item: Item
     let selected: Bool
+    var rememberedFor: String? = nil
 
     var body: some View {
         HStack {
-            Image(systemName: item.category.symbolName)
-                .frame(width: 24)
+            ItemIcon(item: item, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
                 if !item.subtitle.isEmpty {
@@ -255,6 +284,9 @@ struct QuickAccessRow: View {
                 }
             }
             Spacer()
+            if let rememberedFor {
+                Text("\(rememberedFor) で前に入力").font(.caption).foregroundStyle(selected ? Color.white.opacity(0.8) : Color.secondary)
+            }
             if item.favorite {
                 Image(systemName: "star.fill").font(.caption)
             }

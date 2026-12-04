@@ -72,7 +72,7 @@ public struct TwoFactorDirectory: Equatable, Sendable {
     }
 
     public func site(for item: Item) -> String? {
-        guard item.category == .login, !item.isArchived,
+        guard item.category == .login, item.isActive,
               item.totp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
         for text in item.urls {

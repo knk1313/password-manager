@@ -11,6 +11,8 @@ struct SettingsView: View {
                 .tabItem { Label("セキュリティ", systemImage: "lock.shield") }
             BackupSettings()
                 .tabItem { Label("バックアップ", systemImage: "clock.arrow.circlepath") }
+            AgentActivitySettings()
+                .tabItem { Label("利用履歴", systemImage: "list.bullet.rectangle") }
         }
         .frame(width: 480)
     }
@@ -19,6 +21,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(SettingsKey.clipboardSeconds) var clipboardSeconds = 90
+    @AppStorage(SettingsKey.copyCodeAfterFill) var copyCodeAfterFill = true
 
     var body: some View {
         Form {
@@ -28,9 +31,20 @@ struct GeneralSettings: View {
                 Text("3分").tag(180)
                 Text("消さない").tag(0)
             }
+            Toggle("Chrome で入力したあと、ワンタイムパスワードをコピーする", isOn: $copyCodeAfterFill)
+            Text("コードの欄が次のページにあるときに、貼り付けるだけで済みます。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("クイックアクセス") {
                 Text("⌥⌘\\").font(.body.monospaced())
             }
+            Toggle("サイトのアイコンを出す", isOn: Binding(
+                get: { model.siteIconsEnabled },
+                set: { model.siteIconsEnabled = $0 }
+            ))
+            Text("ログインの URL のサイトから直接取り、保管庫の鍵で暗号化してこの Mac に置きます。切るとアイコンを消します。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("保管庫の場所") {
                 Text(model.vaultPath)
                     .font(.caption.monospaced())
@@ -42,10 +56,33 @@ struct GeneralSettings: View {
                 Button("Finder で表示") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.vaultPath)])
                 }
+                Button("移す…") { chooseFolder() }
+                    .disabled(!model.canRelocateVault || model.phase != .unlocked)
+            }
+            if !model.canRelocateVault {
+                Text("PM_VAULT で場所を決めているので、ここからは移せません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("iCloud Drive などのフォルダに移すと、別の Mac でも同じ保管庫を使えます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "ここに移す"
+        panel.message = "保管庫を移すフォルダを選んでください"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.moveVault(to: url)
     }
 }
 
@@ -54,6 +91,7 @@ struct SecuritySettings: View {
     @AppStorage(SettingsKey.autoLockMinutes) var autoLockMinutes = 10
     @AppStorage(SettingsKey.lockOnSleep) var lockOnSleep = true
     @AppStorage(SettingsKey.touchID) var touchID = true
+    @AppStorage(SettingsKey.appleWatch) var appleWatch = false
     @AppStorage(SettingsKey.quickUnlockHours) var quickUnlockHours = 12
     @AppStorage(SettingsKey.cliIntegration) var cliIntegration = false
     @AppStorage(SettingsKey.sshAgent) var sshAgent = false
@@ -80,6 +118,9 @@ struct SecuritySettings: View {
                     .onChange(of: touchID) { _, enabled in
                         if !enabled { model.forgetQuickUnlock() }
                     }
+                Toggle("Apple Watch でも開く", isOn: $appleWatch)
+                    .disabled(!touchID || !SystemBiometrics.watchAvailable)
+                    .onChange(of: appleWatch) { _, _ in model.refreshLockState() }
                 Picker("マスターパスワードを聞き直す間隔", selection: $quickUnlockHours) {
                     Text("4時間").tag(4)
                     Text("12時間").tag(12)
@@ -88,11 +129,11 @@ struct SecuritySettings: View {
                 }
                 .disabled(!touchID)
             } header: {
-                Text("Touch ID")
+                Text("Touch ID と Apple Watch")
             } footer: {
                 Text(model.biometricsAvailable
-                     ? "アプリを終了すると、次はマスターパスワードが要ります。"
-                     : "この Mac では Touch ID が使えません。")
+                     ? "Apple Watch は、ロックを解除して腕に着けていれば、サイドボタンを2回押して開けます。アプリを終了すると、次はマスターパスワードが要ります。"
+                     : "この Mac では Touch ID が使えません。Apple Watch で開くには、システム設定の「Touch ID とパスワード」で Apple Watch を入れます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -103,7 +144,7 @@ struct SecuritySettings: View {
                     HStack {
                         Text(model.cliAgentGrants.isEmpty
                              ? "許可しているターミナル・ブラウザーはありません"
-                             : "許可しているもの: \(model.cliAgentGrants.map(\.session.name).sorted().joined(separator: ", "))")
+                             : "許可しているもの: \(model.cliAgentGrants.map(grantLabel).sorted().joined(separator: ", "))")
                         Spacer()
                         Button("許可を取り消す") { model.revokeAgentGrants() }
                             .disabled(model.cliAgentGrants.isEmpty)
@@ -115,7 +156,7 @@ struct SecuritySettings: View {
             } header: {
                 Text("pm コマンドと Chrome 拡張")
             } footer: {
-                Text("アプリが開いている間は、ターミナルや Chrome ごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run と Chrome 拡張がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。")
+                Text("アプリが開いている間は、ターミナルや Chrome ごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run と Chrome 拡張がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。AI エージェントの中からは許可した項目の値だけを使え、別の項目の値にはもう一度許可が要ります。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -151,6 +192,32 @@ struct SecuritySettings: View {
                     .foregroundStyle(.secondary)
             }
             if model.phase == .unlocked {
+                Section {
+                    if model.contents.envMounts.isEmpty {
+                        Text("マウントした .env はありません")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.contents.envMounts, id: \.path) { mount in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((mount.path as NSString).abbreviatingWithTildeInPath)
+                                    .font(.callout.monospaced())
+                                    .textSelection(.enabled)
+                                Text("参照 \(mount.references.count)件・" + (EnvMountFile.kind(of: mount.path) == .pipe ? "パイプ" : "パイプがない"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("外す") { model.unmountEnv(mount.path) }
+                        }
+                    }
+                } header: {
+                    Text(".env のマウント")
+                } footer: {
+                    Text("pm env mount で .env を名前付きパイプにすると、アプリを開いているあいだ、読まれるたびに保管庫の値を渡します。ロックを解除したあと最初に読まれたときに Touch ID で許可します。外すと、参照だけのふつうのファイルに戻します。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Section("マスターパスワードを変える") {
                     SecureField("新しいマスターパスワード", text: $newPassword)
                     SecureField("もう一度", text: $confirmation)
@@ -186,6 +253,11 @@ struct SecuritySettings: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    func grantLabel(_ grant: AgentGrant) -> String {
+        guard let titles = model.agentGrantItemTitles(grant) else { return grant.session.name }
+        return grant.session.name + "（" + (titles.isEmpty ? "値はまだ使っていない" : titles.joined(separator: "・")) + "）"
     }
 }
 

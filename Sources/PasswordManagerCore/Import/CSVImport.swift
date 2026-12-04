@@ -176,10 +176,12 @@ public enum CSVImporter {
         var added = 0
         var duplicates = 0
         for item in items {
-            if contents.items.contains(where: { isDuplicate(item, of: $0) }) {
+            if contents.items.contains(where: { !$0.isDeleted && isDuplicate(item, of: $0) }) {
                 duplicates += 1
             } else {
-                contents.add(item)
+                var copy = item
+                copy.folderID = contents.normalizedFolderID(item.folderID)
+                contents.add(copy)
                 added += 1
             }
         }

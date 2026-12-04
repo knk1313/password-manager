@@ -59,6 +59,35 @@ final class AppModelTests: XCTestCase {
         return model
     }
 
+    func testOneTimeCodesFromScannedQRCodes() async throws {
+        let model = await makeUnlockedModel()
+        let github = Item(category: .login, title: "GitHub", username: "dummy-user", password: "dummy-pass", urls: ["https://github.com"])
+        model.save(github)
+        let codes = [
+            "otpauth://totp/GitHub:dummy-user?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+            "otpauth://totp/Dummy%20Forum:dummy-someone?secret=KRSXG5CTMVRXEZLU",
+        ]
+
+        let picked = try await model.scanOneTimeCode(for: github, texts: codes)
+        XCTAssertEqual(picked.displayName, "GitHub")
+        let single = try await model.scanOneTimeCode(for: Item(category: .login, title: ""), texts: [codes[1]])
+        XCTAssertEqual(single.displayName, "Dummy Forum")
+        do {
+            _ = try await model.scanOneTimeCode(for: Item(category: .login, title: "Other"), texts: codes)
+            XCTFail("2つから選べないはず")
+        } catch {}
+        do {
+            _ = try await model.scanOneTimeCode(for: github, texts: [])
+            XCTFail("何もないはず")
+        } catch {}
+
+        await model.importOneTimeCodes(texts: codes)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertTrue(model.importMessage?.contains("既存の項目に入れた: GitHub") == true, model.importMessage ?? "")
+        XCTAssertNotNil(TOTPConfiguration(parsing: model.contents.item(id: github.id)?.totp ?? ""))
+        XCTAssertTrue(model.contents.items.contains { $0.title == "Dummy Forum" })
+    }
+
     func testOlderVaultAsksBeforeOpening() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .password, title: "A", password: "dummy-a"))
@@ -318,6 +347,172 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.twoFactorDirectory)
     }
 
+    func testBreachedSitesAreFetchedOnceAndFlagOldPasswords() async throws {
+        let fetcher = FakeTwoFactorFetcher(Data(#"[{"Name":"DummyShop","Title":"Dummy Shop","Domain":"dummy-shop.test","BreachDate":"2999-01-01","DataClasses":["Passwords"],"IsVerified":true}]"#.utf8))
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: revisions),
+            secretKeys: secretKeys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard),
+            fetchBreachList: { try fetcher.fetch() }
+        )
+        await model.createVault(password: password, confirmation: password)
+        model.emergencyKit = nil
+        let item = Item(category: .login, title: "Dummy", username: "dummy-user", password: "dummy-pass-1", urls: ["https://www.dummy-shop.test/login"])
+        model.save(item)
+        XCTAssertTrue(model.watchtower.breachedSites.isEmpty)
+
+        await model.checkSiteBreaches()
+        XCTAssertEqual(fetcher.calls, 1)
+        XCTAssertEqual(model.watchtower.siteBreach[item.id]?.name, "DummyShop")
+        model.sidebar = .watchtower
+        XCTAssertTrue(model.visibleItems.contains { $0.id == item.id })
+        let permissions = try FileManager.default.attributesOfItem(atPath: model.breachCacheURL.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+
+        await model.checkSiteBreaches()
+        XCTAssertEqual(fetcher.calls, 1)
+        fetcher.failing = true
+        await model.checkSiteBreaches(refresh: true)
+        guard case .failed = model.siteBreachCheck else { return XCTFail("\(model.siteBreachCheck)") }
+        XCTAssertNotNil(model.breachedSites)
+    }
+
+    func testRecentlyUsedItemsComeFirstAndSurviveLocking() async throws {
+        let model = await makeUnlockedModel()
+        let alpha = Item(category: .password, title: "Alpha", password: "dummy-alpha")
+        let bravo = Item(category: .password, title: "Bravo", password: "dummy-bravo")
+        model.save(alpha)
+        model.save(bravo)
+        XCTAssertEqual(model.quickAccessItems(query: "").map(\.title), ["Alpha", "Bravo"])
+
+        model.copy("dummy-bravo", from: bravo.id)
+        XCTAssertEqual(model.quickAccessItems(query: "").map(\.title), ["Bravo", "Alpha"])
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Alpha", "Bravo"])
+        model.itemSort = .recentlyUsed
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Bravo", "Alpha"])
+        XCTAssertEqual(defaults.string(forKey: SettingsKey.itemSort), "recentlyUsed")
+        let permissions = try FileManager.default.attributesOfItem(atPath: model.usageURL.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertFalse(try String(contentsOf: model.usageURL, encoding: .utf8).contains("Bravo"))
+
+        model.lock()
+        XCTAssertTrue(model.usage.lastUsed.isEmpty)
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertEqual(model.quickAccessItems(query: "").map(\.title), ["Bravo", "Alpha"])
+        XCTAssertEqual(makeModel().itemSort, .recentlyUsed)
+    }
+
+    func testGeneratedPasswordsAreKeptUntilSavedOrForgotten() async throws {
+        let model = await makeUnlockedModel()
+        model.copyGenerated("dummy-generated-one")
+        model.rememberGenerated("dummy-generated-two", site: "https://dummy.example.com/join")
+        XCTAssertEqual(model.generatedPasswords.map(\.value), ["dummy-generated-two", "dummy-generated-one"])
+
+        let entry = try XCTUnwrap(model.generatedPasswords.first)
+        model.saveGeneratedAsLogin(entry)
+        let saved = try XCTUnwrap(model.contents.activeItems.first { $0.password == "dummy-generated-two" })
+        XCTAssertEqual(saved.title, "dummy.example.com")
+        XCTAssertEqual(model.selectedItemID, saved.id)
+        XCTAssertTrue(model.contents.isSaved(entry))
+
+        model.lock()
+        model.rememberGenerated("dummy-while-locked")
+        await model.unlock(password: password)
+        XCTAssertEqual(model.generatedPasswords.count, 2)
+
+        model.forgetGenerated(entry.id)
+        XCTAssertEqual(model.generatedPasswords.map(\.value), ["dummy-generated-one"])
+        model.forgetAllGenerated()
+        XCTAssertTrue(model.generatedPasswords.isEmpty)
+    }
+
+    func testSiteIconsAreFetchedOnceAndKeptEncrypted() async throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("dummy-icon".utf8)
+        let fetched = Box<[String]>([])
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: revisions),
+            secretKeys: secretKeys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard),
+            fetchSiteIcon: { host in
+                fetched.mutate { $0.append(host) }
+                return host == "dummy.example.com" ? png : nil
+            }
+        )
+        await model.createVault(password: password, confirmation: password)
+        let site = Item(category: .login, title: "Dummy", username: "dummy-user", password: "dummy-pass", urls: ["https://dummy.example.com/login"])
+        let missing = Item(category: .login, title: "Missing", username: "dummy-user", password: "dummy-pass", urls: ["https://missing.example.com"])
+        let local = Item(category: .login, title: "Router", username: "dummy-user", password: "dummy-pass", urls: ["http://192.168.0.1"])
+        model.save(site)
+        model.save(missing)
+        model.save(local)
+
+        await model.refreshSiteIcons()
+        XCTAssertEqual(fetched.value.sorted(), ["dummy.example.com", "missing.example.com"])
+        XCTAssertEqual(model.siteIcon(for: site), png)
+        XCTAssertNil(model.siteIcon(for: missing))
+        XCTAssertNil(model.siteIcon(for: local))
+
+        await model.refreshSiteIcons()
+        XCTAssertEqual(fetched.value.count, 2)
+
+        model.lock()
+        XCTAssertNil(model.siteIcon(for: site))
+        await model.unlock(password: password)
+        XCTAssertEqual(model.siteIcon(for: site), png)
+
+        model.siteIconsEnabled = false
+        XCTAssertNil(model.siteIcon(for: site))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: model.siteIconDirectory.path))
+        await model.refreshSiteIcons()
+        XCTAssertEqual(fetched.value.count, 2)
+    }
+
+    func testShareFileOpensIntoAnotherVault() async throws {
+        let sender = await makeUnlockedModel()
+        let item = Item(category: .login, title: "Dummy Shop", username: "dummy-user", password: "dummy-shared-pass", urls: ["https://dummy.example.com"])
+        sender.save(item)
+        let share = try await sender.makeShareFile(for: item.id, days: 7, includeFiles: true)
+        XCTAssertNil(share.data.range(of: Data("dummy-shared-pass".utf8)))
+
+        let other = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let model = AppModel(
+            store: VaultStore(url: other.appendingPathComponent("vault.pmvault"), revisions: InMemoryRevisionStore()),
+            secretKeys: InMemorySecretKeyStore(),
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard)
+        )
+        await model.createVault(password: password, confirmation: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        do {
+            try await model.receiveShare(share.data, passphrase: "dummy-wrong-words")
+            XCTFail("違う合言葉で開けた")
+        } catch {
+            XCTAssertEqual(error as? ItemShareError, .wrongPassphrase)
+        }
+        let received = try await model.receiveShare(share.data, passphrase: share.passphrase)
+        XCTAssertEqual(received?.password, "dummy-shared-pass")
+        XCTAssertNotEqual(received?.id, item.id)
+        XCTAssertEqual(model.selectedItemID, received?.id)
+        XCTAssertEqual(model.contents.activeItems.filter { $0.title == "Dummy Shop" }.count, 1)
+
+        model.lock()
+        let locked = try await model.receiveShare(share.data, passphrase: share.passphrase)
+        XCTAssertNil(locked)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))
@@ -426,6 +621,9 @@ final class Box<T>: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }
+    func mutate(_ body: (inout T) -> Void) {
+        lock.lock(); body(&stored); lock.unlock()
+    }
 }
 
 @MainActor
@@ -436,6 +634,8 @@ final class AppModelAgentTests: XCTestCase {
     var biometrics: FakeBiometrics!
     let clock = Box(Date(timeIntervalSince1970: 1_000_000))
     let terminal = Box(TerminalSession(key: "tty:1", name: "zsh"))
+    let asks = Box<[SecretAsk]>([])
+    let typed = Box<String?>("dummy-typed-token")
 
     override func setUp() async throws {
         directory = URL(fileURLWithPath: "/tmp/pmui-\(UUID().uuidString.prefix(8))")
@@ -462,11 +662,194 @@ final class AppModelAgentTests: XCTestCase {
             biometrics: biometrics,
             clipboard: ClipboardManager(pasteboard: NSPasteboard(name: NSPasteboard.Name("pm-ui-agent-\(UUID().uuidString)"))),
             terminalSession: { _ in terminal.value },
-            now: { clock.value }
+            now: { clock.value },
+            askSecret: { [asks, typed] ask in
+                asks.value.append(ask)
+                return typed.value
+            }
         )
         await model.createVault(password: password, confirmation: password)
         model.save(Item(category: .apiCredential, title: "Tokens", customFields: [CustomField(label: "TOKEN", value: "dummy-token-1")]))
         return model
+    }
+
+    func testFoldersFilterSidebarAndMoveItems() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        XCTAssertTrue(model.createFolder(named: "Work"))
+        XCTAssertFalse(model.createFolder(named: "work"))
+        let work = try XCTUnwrap(model.contents.folder(named: "Work"))
+        XCTAssertEqual(model.sidebar, .folder(work.id))
+        XCTAssertEqual(model.selectedFolderID, work.id)
+        XCTAssertTrue(model.visibleItems.isEmpty)
+
+        model.moveItem(tokens.id, toFolder: work.id)
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Tokens"])
+        model.sidebar = .folder(nil)
+        XCTAssertTrue(model.visibleItems.isEmpty)
+
+        XCTAssertTrue(model.renameFolder(work.id, to: "Job"))
+        model.deleteFolder(work.id)
+        XCTAssertNotNil(model.contents.folder(id: work.id))
+        model.moveItem(tokens.id, toFolder: nil)
+        model.sidebar = .folder(work.id)
+        model.deleteFolder(work.id)
+        XCTAssertTrue(model.contents.folders.isEmpty)
+        XCTAssertEqual(model.sidebar, .all)
+    }
+
+    func testRestoreValueBringsBackOverwrittenToken() async throws {
+        let model = await makeModel()
+        var tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        tokens.customFields[0].value = "dummy-token-2"
+        model.save(tokens)
+        tokens = try XCTUnwrap(model.contents.item(id: tokens.id))
+        let entry = try XCTUnwrap(tokens.valueHistory.first)
+        XCTAssertEqual(entry.value, "dummy-token-1")
+
+        model.restoreValue(entry, of: tokens.id)
+        tokens = try XCTUnwrap(model.contents.item(id: tokens.id))
+        XCTAssertEqual(tokens.value(forField: "TOKEN"), "dummy-token-1")
+        XCTAssertEqual(tokens.valueHistory.first?.value, "dummy-token-2")
+
+        model.moveToTrash(tokens.id)
+        model.restoreValue(entry, of: tokens.id)
+        XCTAssertEqual(model.contents.item(id: tokens.id)?.value(forField: "TOKEN"), "dummy-token-1")
+    }
+
+    func testDuplicateSelectsTheCopyAndLargeTypeClearsOnLock() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        model.setArchived(tokens.id, true)
+        model.sidebar = .archive
+        model.duplicate(tokens.id)
+        let copy = try XCTUnwrap(model.selectedItem)
+        XCTAssertEqual(copy.title, "Tokens のコピー")
+        XCTAssertEqual(copy.value(forField: "TOKEN"), "dummy-token-1")
+        XCTAssertEqual(model.sidebar, .all)
+        XCTAssertTrue(model.visibleItems.contains { $0.id == copy.id })
+
+        model.showLargeType("TOKEN", "")
+        XCTAssertNil(model.largeType)
+        model.showLargeType("TOKEN", "dummy-token-1")
+        XCTAssertEqual(model.largeType?.value, "dummy-token-1")
+        model.lock()
+        XCTAssertNil(model.largeType)
+        model.showLargeType("TOKEN", "dummy-token-1")
+        XCTAssertNil(model.largeType)
+    }
+
+    func testConflictCopiesAreMergedWhenTheAppComesBack() async throws {
+        let model = await makeModel()
+        let key = try XCTUnwrap(model.secretKey)
+        let base = try Data(contentsOf: model.store.url)
+        model.save(Item(category: .password, title: "Dummy Here", password: "dummy-here"))
+        let copyURL = directory.appendingPathComponent("vault 2.pmvault")
+        try base.write(to: copyURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copyURL.path)
+        let other = try VaultSession.unlock(store: VaultStore(url: copyURL), password: password, secretKey: key, minimumIterations: 1000)
+        try other.modify { $0.add(Item(category: .password, title: "Dummy There", password: "dummy-there")) }
+
+        model.reloadFromDisk()
+        XCTAssertEqual(Set(model.contents.items.map(\.title)), ["Tokens", "Dummy Here", "Dummy There"])
+        XCTAssertNotNil(model.syncMessage)
+        XCTAssertTrue(model.store.conflictCopies().isEmpty)
+    }
+
+    func relocatableModel(in folder: URL, keys: InMemorySecretKeyStore) -> AppModel {
+        AppModel(
+            store: VaultStore(
+                url: folder.appendingPathComponent(VaultStore.fileName),
+                supportDirectory: folder,
+                locationFile: folder.appendingPathComponent(VaultLocation.fileName)
+            ),
+            secretKeys: keys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: NSPasteboard(name: NSPasteboard.Name("pm-ui-move-\(UUID().uuidString)")))
+        )
+    }
+
+    func testMovedVaultStaysOpenAndAnotherMacCanUseIt() async throws {
+        let model = relocatableModel(in: directory.appendingPathComponent("here"), keys: InMemorySecretKeyStore())
+        await model.createVault(password: password, confirmation: password)
+        model.emergencyKit = nil
+        let key = try XCTUnwrap(model.secretKey)
+        XCTAssertTrue(model.canRelocateVault)
+        XCTAssertTrue(model.vaultIsAtDefaultLocation)
+
+        let cloud = directory.appendingPathComponent("cloud", isDirectory: true)
+        model.moveVault(to: cloud)
+        XCTAssertNil(model.errorMessage)
+        let moved = cloud.appendingPathComponent(VaultStore.fileName)
+        XCTAssertEqual(model.vaultPath, moved.path)
+        XCTAssertFalse(model.vaultIsAtDefaultLocation)
+        XCTAssertNotNil(model.syncMessage)
+        XCTAssertEqual(model.phase, .unlocked)
+        model.save(Item(category: .password, title: "Dummy After", password: "dummy-after"))
+        let reopened = try VaultSession.unlock(store: VaultStore(url: moved), password: password, secretKey: key, minimumIterations: 1000)
+        XCTAssertEqual(reopened.contents.items.map(\.title), ["Dummy After"])
+
+        let other = relocatableModel(in: directory.appendingPathComponent("other"), keys: InMemorySecretKeyStore())
+        XCTAssertEqual(other.phase, .setup)
+        other.useVault(at: directory.appendingPathComponent("nothing.pmvault"))
+        XCTAssertEqual(other.phase, .setup)
+        XCTAssertNotNil(other.errorMessage)
+        other.useVault(at: moved)
+        XCTAssertNil(other.errorMessage)
+        XCTAssertEqual(other.phase, .locked)
+        XCTAssertTrue(other.needsSecretKey)
+        await other.unlock(password: password, secretKeyText: key.formatted)
+        XCTAssertEqual(other.phase, .unlocked)
+        XCTAssertEqual(other.contents.items.map(\.title), ["Dummy After"])
+    }
+
+    func testOpenRelatedItemSwitchesSidebarWhenHidden() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        model.save(Item(category: .server, title: "Dummy Server"))
+        let server = try XCTUnwrap(model.contents.items.first { $0.title == "Dummy Server" })
+        model.link(server.id, tokens.id)
+        XCTAssertEqual(model.contents.relatedItems(of: tokens.id).map(\.id), [server.id])
+
+        model.setArchived(tokens.id, true)
+        model.sidebar = .category(.server)
+        model.open(tokens.id)
+        XCTAssertEqual(model.sidebar, .archive)
+        XCTAssertEqual(model.selectedItemID, tokens.id)
+        model.open(server.id)
+        XCTAssertEqual(model.sidebar, .all)
+
+        model.unlink(tokens.id, server.id)
+        XCTAssertTrue(model.contents.relatedItems(of: server.id).isEmpty)
+    }
+
+    func testTrashRestoresAndPurgesAfterThirtyDays() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        model.moveToTrash(tokens.id)
+        XCTAssertTrue(model.contents.activeItems.isEmpty)
+        model.sidebar = .trash
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Tokens"])
+
+        model.restoreFromTrash(tokens.id)
+        model.sidebar = .all
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Tokens"])
+
+        model.save(Item(category: .secureNote, title: "Dummy Note"))
+        let note = try XCTUnwrap(model.contents.items.first { $0.title == "Dummy Note" })
+        model.moveToTrash(note.id)
+        model.emptyTrash()
+        XCTAssertNil(model.contents.item(id: note.id))
+
+        model.moveToTrash(tokens.id)
+        clock.value = clock.value.addingTimeInterval(31 * 24 * 60 * 60)
+        model.lock()
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertNil(model.contents.item(id: tokens.id))
     }
 
     let request = AgentRequest(references: ["pm://Tokens/TOKEN", "pm://Tokens/none"], command: "pm run node")
@@ -485,6 +868,145 @@ final class AppModelAgentTests: XCTestCase {
         _ = await model.handleAgentRequest(request, from: peer)
         XCTAssertEqual(biometrics.prompts, 2)
         XCTAssertEqual(model.agentGrants.count, 2)
+    }
+
+    func testStatusAnswersWithoutAskingOrLogging() async {
+        let model = await makeModel()
+        var status = AgentRequest(kind: .status, command: "Claude Code から pm doctor")
+        status.agent = "Claude Code"
+        let before = await model.handleAgentRequest(status, from: peer)
+        XCTAssertEqual(before, AgentResponse(status: .ok, message: AppModel.notGrantedStatus))
+        XCTAssertEqual(biometrics.prompts, 0)
+        XCTAssertTrue(model.agentActivity.entries.isEmpty)
+
+        var tokens = AgentRequest(references: ["pm://Tokens/TOKEN"], command: "Claude Code から pm run npm test")
+        tokens.agent = "Claude Code"
+        _ = await model.handleAgentRequest(tokens, from: peer)
+        let after = await model.handleAgentRequest(status, from: peer)
+        XCTAssertEqual(after.message, AppModel.grantedStatus)
+        XCTAssertEqual(biometrics.prompts, 1)
+        XCTAssertNil(after.values)
+
+        model.lock()
+        let locked = await model.handleAgentRequest(status, from: peer)
+        XCTAssertEqual(locked.status, .locked)
+    }
+
+    func testAgentGrantsCoverOnlyTheItemsAlreadyApproved() async throws {
+        let model = await makeModel()
+        model.save(Item(category: .apiCredential, title: "Other", customFields: [CustomField(label: "TOKEN", value: "dummy-other-1")]))
+        var tokens = AgentRequest(references: ["pm://Tokens/TOKEN"], command: "Claude Code から pm run npm test")
+        tokens.agent = "Claude Code"
+        var other = AgentRequest(references: ["pm://Other/TOKEN", "pm://Tokens/TOKEN"], command: "Claude Code から pm run deploy")
+        other.agent = "Claude Code"
+
+        let first = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(first.values, ["dummy-token-1"])
+        XCTAssertEqual(biometrics.prompts, 1)
+        _ = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(biometrics.prompts, 1)
+        let key = "tty:1" + AppModel.agentGrantSuffix
+        let grant = try XCTUnwrap(model.agentGrants[key])
+        XCTAssertEqual(grant.session.name, "zsh（Claude Code）")
+        XCTAssertEqual(model.agentGrantItemTitles(grant), ["Tokens"])
+
+        biometrics.succeeds = false
+        let refused = await model.handleAgentRequest(other, from: peer)
+        XCTAssertEqual(refused.status, .denied)
+        XCTAssertTrue(refused.message?.contains("「Other」") ?? false, refused.message ?? "")
+        XCTAssertNil(refused.values)
+        XCTAssertEqual(biometrics.prompts, 2)
+        let stillAllowed = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(stillAllowed.values, ["dummy-token-1"])
+        XCTAssertEqual(biometrics.prompts, 2)
+
+        biometrics.succeeds = true
+        let approved = await model.handleAgentRequest(other, from: peer)
+        XCTAssertEqual(approved.values, ["dummy-other-1", "dummy-token-1"])
+        XCTAssertEqual(biometrics.prompts, 3)
+        _ = await model.handleAgentRequest(other, from: peer)
+        XCTAssertEqual(biometrics.prompts, 3)
+        XCTAssertEqual(model.agentGrants[key].flatMap(model.agentGrantItemTitles), ["Other", "Tokens"])
+
+        var listing = AgentRequest(kind: .metadata, command: "Claude Code から pm ls")
+        listing.agent = "Claude Code"
+        terminal.value = TerminalSession(key: "tty:2", name: "bash")
+        _ = await model.handleAgentRequest(listing, from: peer)
+        XCTAssertEqual(biometrics.prompts, 4)
+        XCTAssertEqual(model.agentGrants["tty:2" + AppModel.agentGrantSuffix].flatMap(model.agentGrantItemTitles), [])
+        _ = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(biometrics.prompts, 5)
+
+        let plain = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(plain.values, ["dummy-token-1", nil])
+        XCTAssertEqual(biometrics.prompts, 6)
+        XCTAssertNil(model.agentGrants["tty:2"]?.items)
+        XCTAssertEqual(model.agentActivity.entries.first?.requester, "bash")
+        XCTAssertEqual(model.agentActivity.entries.dropFirst().first?.requester, "bash（Claude Code）")
+    }
+
+    func testAgentsStoreAndAskForValues() async throws {
+        let model = await makeModel()
+        let store = AgentRequest(kind: .store, command: "Claude Code から pm set", references: ["pm://Stripe/STRIPE_KEY"], value: "dummy-stripe-1")
+        let created = await model.handleAgentRequest(store, from: peer)
+        XCTAssertEqual(created.status, .ok, created.message ?? "")
+        XCTAssertEqual(created.values, ["pm://Stripe/STRIPE_KEY"])
+        XCTAssertEqual(biometrics.prompts, 1)
+        let stripe = try XCTUnwrap(model.contents.items.first { $0.title == "Stripe" })
+        XCTAssertEqual(stripe.value(forField: "STRIPE_KEY"), "dummy-stripe-1")
+
+        var overwrite = store
+        overwrite.value = "dummy-stripe-2"
+        biometrics.succeeds = false
+        let refused = await model.handleAgentRequest(overwrite, from: peer)
+        XCTAssertEqual(refused.status, .denied)
+        XCTAssertEqual(biometrics.prompts, 2)
+        biometrics.succeeds = true
+        let replaced = await model.handleAgentRequest(overwrite, from: peer)
+        XCTAssertEqual(replaced.status, .ok)
+        XCTAssertEqual(model.contents.items.first { $0.title == "Stripe" }?.value(forField: "STRIPE_KEY"), "dummy-stripe-2")
+
+        let ask = AgentRequest(kind: .ask, command: "Claude Code から pm ask", name: "dummy reason", references: ["pm://OpenAI/OPENAI_API_KEY"])
+        let answered = await model.handleAgentRequest(ask, from: peer)
+        XCTAssertEqual(answered.values, ["pm://OpenAI/OPENAI_API_KEY"])
+        XCTAssertNil(answered.message?.range(of: "dummy-typed-token"))
+        XCTAssertEqual(asks.value.last?.requester, "zsh")
+        XCTAssertEqual(asks.value.last?.note, "dummy reason")
+        XCTAssertEqual(asks.value.last?.replacing, false)
+        XCTAssertEqual(model.contents.items.first { $0.title == "OpenAI" }?.value(forField: "OPENAI_API_KEY"), "dummy-typed-token")
+
+        typed.value = nil
+        let declined = await model.handleAgentRequest(ask, from: peer)
+        XCTAssertEqual(declined.status, .denied)
+        XCTAssertEqual(asks.value.last?.replacing, true)
+    }
+
+    func testAgentRequestsAreLoggedWithoutValues() async throws {
+        let model = await makeModel()
+        let resolve = AgentRequest(references: ["pm://Tokens/TOKEN"], command: "Claude Code から pm run npm test")
+        let answered = await model.handleAgentRequest(resolve, from: peer)
+        XCTAssertEqual(answered.values, ["dummy-token-1"])
+        let store = AgentRequest(kind: .store, command: "Claude Code から pm set", references: ["pm://Tokens/TOKEN"], value: "dummy-token-9")
+        biometrics.succeeds = false
+        let refused = await model.handleAgentRequest(store, from: peer)
+        XCTAssertEqual(refused.status, .denied)
+
+        let entries = model.agentActivity.entries
+        XCTAssertEqual(entries.map(\.kind), ["値を保存", "値を渡す"])
+        XCTAssertEqual(entries.map(\.outcome), [.denied, .allowed])
+        XCTAssertEqual(entries.last?.targets, ["pm://Tokens/TOKEN"])
+        XCTAssertEqual(entries.last?.requester, "zsh")
+        XCTAssertEqual(entries.last?.command, "Claude Code から pm run npm test")
+
+        let file = directory.appendingPathComponent(AgentActivityStore.fileName)
+        let raw = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(raw.contains("Claude"))
+        XCTAssertFalse(raw.contains("dummy-token"))
+
+        model.lock()
+        XCTAssertTrue(model.agentActivity.entries.isEmpty)
+        let locked = await model.handleAgentRequest(resolve, from: peer)
+        XCTAssertEqual(locked.status, .locked)
     }
 
     func testBrowserSavesLoginsIntoTheVault() async throws {
@@ -543,6 +1065,36 @@ final class AppModelAgentTests: XCTestCase {
         let denied = await model.handleAgentRequest(fillCard, from: peer)
         XCTAssertEqual(denied.status, .denied)
         XCTAssertNil(denied.fields)
+    }
+
+    func testPasskeysAskEveryTimeAndSaveToVault() async throws {
+        let model = await makeModel()
+        let challenge = Base64URL.encode(Data("dummy-challenge-0123456789".utf8))
+        let create = AgentRequest(kind: .passkeyCreate, command: "Chrome 拡張", url: "https://example.com/signup", passkey: PasskeyRequest(
+            rpName: "Example",
+            userID: Base64URL.encode(Data("dummy-user".utf8)),
+            userName: "dummy@example.com",
+            challenge: challenge,
+            algorithms: [-7]
+        ))
+        let created = await model.handleAgentRequest(create, from: peer)
+        XCTAssertEqual(created.status, .ok)
+        XCTAssertEqual(biometrics.prompts, 2)
+        XCTAssertEqual(model.contents.items.compactMap(\.passkey).first?.rpID, "example.com")
+
+        let get = PasskeyRequest(challenge: challenge)
+        let list = await model.handleAgentRequest(AgentRequest(kind: .passkeyList, command: "Chrome 拡張", url: "https://example.com/login", passkey: get), from: peer)
+        XCTAssertEqual(list.passkeys?.count, 1)
+        XCTAssertEqual(biometrics.prompts, 2)
+        let itemID = try XCTUnwrap(list.passkeys?.first?.itemID)
+        let signed = await model.handleAgentRequest(AgentRequest(kind: .passkeyGet, command: "Chrome 拡張", url: "https://example.com/login", itemID: itemID, passkey: get), from: peer)
+        XCTAssertNotNil(signed.passkeyCredential?.signature)
+        XCTAssertEqual(biometrics.prompts, 3)
+
+        biometrics.succeeds = false
+        let denied = await model.handleAgentRequest(AgentRequest(kind: .passkeyGet, command: "Chrome 拡張", url: "https://example.com/login", itemID: itemID, passkey: get), from: peer)
+        XCTAssertEqual(denied.status, .denied)
+        XCTAssertNil(denied.passkeyCredential)
     }
 
     func testDeniedWithoutApproval() async {
@@ -715,5 +1267,15 @@ final class FakeTwoFactorFetcher: @unchecked Sendable {
         calls += 1
         if failing { throw URLError(.notConnectedToInternet) }
         return data
+    }
+}
+
+final class NotesTextTests: XCTestCase {
+    func testMarkdownKeepsLineBreaksAndOnlyWebLinks() {
+        let text = NotesText.attributed("**dummy** note\n[site](https://example.com) [run](file:///etc/hosts)")
+        XCTAssertEqual(String(text.characters), "dummy note\nsite run")
+        let links = text.runs.compactMap(\.link)
+        XCTAssertEqual(links, [URL(string: "https://example.com")!])
+        XCTAssertEqual(String(NotesText.attributed("dummy [unclosed").characters), "dummy [unclosed")
     }
 }

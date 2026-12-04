@@ -27,11 +27,12 @@ struct BrowserMessage: Decodable {
     var itemID: String?
     var username: String?
     var password: String?
+    var passkey: PasskeyRequest?
 }
 
 extension CLI {
     static let browserCommand = "Chrome 拡張"
-    static let browserKinds: [AgentRequest.Kind] = [.list, .fill, .save, .listForms, .fillForm]
+    static let browserKinds: [AgentRequest.Kind] = [.list, .fill, .save, .listForms, .fillForm, .passkeyList, .passkeyGet, .passkeyCreate, .copyCode]
 
     func nativeHost(origin: String) -> Int32 {
         guard let port = env.nativePort else {
@@ -58,7 +59,8 @@ extension CLI {
                 command: CLI.browserCommand,
                 url: decoded.url,
                 itemID: decoded.itemID,
-                credentials: credentials
+                credentials: credentials,
+                passkey: decoded.passkey
             )
             if let agent = env.agent, let answer = try? agent.send(request) {
                 response = answer

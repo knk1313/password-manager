@@ -97,7 +97,7 @@ struct FieldRow: View {
                 .help("ブラウザで開く")
             }
             Button {
-                model.copy(value)
+                copyValue()
             } label: {
                 Image(systemName: "doc.on.doc")
             }
@@ -105,6 +105,73 @@ struct FieldRow: View {
         }
         .buttonStyle(.borderless)
         .padding(.vertical, 4)
+        .contextMenu {
+            Button("コピー") { copyValue() }
+            if concealed || monospaced {
+                Button("大きく表示") { model.showLargeType(label, value) }
+            }
+        }
+    }
+
+    func copyValue() {
+        if let id = model.selectedItemID {
+            model.copy(value, from: id)
+        } else {
+            model.copy(value)
+        }
+    }
+}
+
+struct LargeTypeView: View {
+    @Environment(\.dismiss) var dismiss
+    let request: LargeTypeRequest
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(request.label)
+                .font(.headline)
+            Grid(horizontalSpacing: 4, verticalSpacing: 10) {
+                ForEach(Array(LargeType.rows(for: request.value).enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(row) { cell in
+                            VStack(spacing: 2) {
+                                Text(cell.character)
+                                    .font(.system(size: 40, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(color(cell.kind))
+                                Text("\(cell.position)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(minWidth: 34)
+                        }
+                    }
+                }
+            }
+            .textSelection(.disabled)
+            HStack(spacing: 12) {
+                legend("文字", .letter)
+                legend("数字", .digit)
+                legend("記号", .symbol)
+            }
+            .font(.caption)
+            Button("閉じる") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(24)
+        .frame(minWidth: 360)
+    }
+
+    func legend(_ title: String, _ kind: LargeTypeKind) -> some View {
+        Text(title).foregroundStyle(color(kind))
+    }
+
+    func color(_ kind: LargeTypeKind) -> Color {
+        switch kind {
+        case .letter: return .primary
+        case .digit: return .blue
+        case .symbol: return .orange
+        case .space: return .secondary
+        }
     }
 }
 
@@ -173,5 +240,28 @@ struct ErrorBanner: View {
             .padding(10)
             .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         }
+    }
+}
+
+struct ItemIcon: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    var size: CGFloat = 28
+
+    var body: some View {
+        Group {
+            if let data = model.siteIcon(for: item), let image = NSImage(data: data) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .padding(size * 0.14)
+            } else {
+                Image(systemName: item.category.symbolName)
+                    .font(size >= 40 ? .title : .body)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: size * 0.22))
     }
 }

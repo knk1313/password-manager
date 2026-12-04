@@ -92,6 +92,37 @@ public final class VaultSession {
         }
     }
 
+    public func mergeConflictCopies(at date: Date = Date()) throws -> SyncReport {
+        try store.withLock {
+            let copies = store.conflictCopies()
+            guard !copies.isEmpty else { return SyncReport() }
+            let (file, opened) = try openLatest()
+            try VaultSession.checkRevision(opened, vaultID: vaultID, store: store, allowOlder: false)
+            var latest = opened
+            var report = SyncReport()
+            var highest = opened.revision
+            var merged: [URL] = []
+            for copy in copies {
+                guard let data = try? Data(contentsOf: copy),
+                      let other = try? VaultFile.decode(data), other.vaultID == vaultID,
+                      let theirs = try? VaultCrypto.open(other, vaultKey: vaultKey) else { continue }
+                report.summary = report.summary + latest.merge(theirs)
+                highest = max(highest, theirs.revision)
+                merged.append(copy)
+            }
+            guard !merged.isEmpty else { return report }
+            latest.revision = max(highest, store.revisions?.lastSeen(vaultID: vaultID) ?? 0) + 1
+            try store.write(VaultCrypto.seal(latest, into: file, vaultKey: vaultKey), at: date)
+            store.revisions?.record(latest.revision, vaultID: vaultID)
+            contents = latest
+            for copy in merged {
+                try store.setAside(copy, at: date)
+            }
+            report.copies = merged.map(\.lastPathComponent)
+            return report
+        }
+    }
+
     public func adoptCurrentFile() throws {
         try store.withLock {
             let (file, opened) = try openLatest()

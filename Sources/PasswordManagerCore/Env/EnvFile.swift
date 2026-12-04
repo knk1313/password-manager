@@ -51,6 +51,23 @@ public enum EnvFile {
         return vars
     }
 
+    public static func replacingValues(in text: String, with references: [String: String]) -> String {
+        text.components(separatedBy: "\n").map { rawLine -> String in
+            let indent = String(rawLine.prefix { $0 == " " || $0 == "\t" })
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix("#") else { return rawLine }
+            var prefix = indent
+            if line.hasPrefix("export ") {
+                line = String(line.dropFirst("export ".count))
+                prefix += "export "
+            }
+            guard let eq = line.firstIndex(of: "=") else { return rawLine }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            guard let reference = references[key] else { return rawLine }
+            return prefix + key + "=" + reference
+        }.joined(separator: "\n")
+    }
+
     static func parseValue(_ raw: String) throws -> String {
         guard let first = raw.first else { return "" }
         if first == "'" {
@@ -120,10 +137,22 @@ public struct SecretReference: Equatable, Sendable, CustomStringConvertible {
     }
 
     public var description: String {
+        SecretReference.scheme + SecretReference.encode(item) + "/" + SecretReference.encode(field)
+    }
+
+    static func encode(_ text: String) -> String {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
-        let i = item.addingPercentEncoding(withAllowedCharacters: allowed) ?? item
-        let f = field.addingPercentEncoding(withAllowedCharacters: allowed) ?? field
-        return SecretReference.scheme + i + "/" + f
+        let spaces = CharacterSet.whitespacesAndNewlines.union(.controlCharacters).union(.illegalCharacters)
+        var out = ""
+        for scalar in text.unicodeScalars {
+            if !scalar.isASCII && !spaces.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+            } else {
+                let piece = String(scalar)
+                out += piece.addingPercentEncoding(withAllowedCharacters: allowed) ?? piece
+            }
+        }
+        return out
     }
 
     public func resolve(in contents: VaultContents, at date: Date = Date()) throws -> String {
@@ -147,7 +176,7 @@ public enum ReferenceError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .malformed(let ref): return "参照の形が違う: \(ref)（pm://項目/フィールド）"
+        case .malformed(let ref): return "参照の形が違う: \(ref)（pm://項目/フィールド か pm://フォルダ/項目/フィールド）"
         case .fieldNotFound(let ref): return "参照先のフィールドがない: \(ref)"
         }
     }
