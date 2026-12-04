@@ -56,6 +56,7 @@ public struct CLIEnvironment {
         if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path) }
     }
     public var writeOutData: (Data) -> Void
+    public var makeExecutable: (String) throws -> Void = { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: $0) }
     public var agent: AgentConnecting?
     public var nativePort: NativeMessagePort?
     public var version: String
@@ -201,6 +202,7 @@ public struct CLI {
       pm import-env FILE --item タイトル [--force] [--write]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す（--write でその場で置き換える）
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
+      pm scan --staged | --install-hook       git でステージした変更に平文の秘密があれば止める（--install-hook で pre-commit に入れる）
       pm sign-ins [アカウント]                 Google や Apple でサインインするサービスを、アカウントごとに出す
       pm env mount .env [--item 名前]          .env を名前付きパイプにし、アプリが読むたびに値を渡す（--item で値を保管庫に移す）
       pm env unmount .env | ls                マウントを外して参照だけのファイルに戻す / 一覧を出す
@@ -1628,7 +1630,15 @@ public struct CLI {
     }
 
     func cmdScan(_ args: [String]) throws {
-        let parsed = try parseArguments(args, flags: ["vault"])
+        let parsed = try parseArguments(args, flags: ["vault", "staged", "install-hook"])
+        if parsed.has("install-hook") {
+            guard parsed.positionals.isEmpty, !parsed.has("staged"), !parsed.has("vault") else { throw UsageError(message: "使い方: pm scan --install-hook") }
+            return try installScanHook()
+        }
+        if parsed.has("staged") {
+            guard parsed.positionals.isEmpty, !parsed.has("vault") else { throw UsageError(message: "使い方: pm scan --staged") }
+            return try scanStaged()
+        }
         let roots = parsed.positionals.isEmpty ? ["."] : parsed.positionals
         var result = SecretScanResult()
         for root in roots {
@@ -1661,6 +1671,54 @@ public struct CLI {
         if result.truncated {
             env.writeErr("ファイルが多すぎるので、途中で止めた。フォルダーを絞って調べる\n")
         }
+    }
+
+    static let scanHook = """
+    #!/bin/sh
+    command -v pm >/dev/null 2>&1 || exit 0
+    exec pm scan --staged
+
+    """
+
+    func git(_ arguments: [String]) throws -> Data {
+        let captured = try env.runner.capture(["git"] + arguments, environment: env.processEnvironment, directory: nil, timeout: 30)
+        guard captured.exitCode == 0 else {
+            throw UsageError(message: "git \(arguments.first ?? "") が失敗した。git のリポジトリの中で動かす")
+        }
+        return captured.output
+    }
+
+    func scanStaged() throws {
+        let names = String(decoding: try git(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"]), as: UTF8.self)
+            .split(separator: "\0").map(String.init)
+        var findings: [SecretFinding] = []
+        for name in names {
+            let data = try git(["show", ":" + name])
+            guard data.count <= SecretScanner.maxFileBytes * 4 else { continue }
+            findings += SecretScanner.scanStaged(text: String(decoding: data, as: UTF8.self), path: name)
+        }
+        for finding in findings {
+            env.writeOut("\(finding.path):\(finding.line)\t\(finding.key)\t\(finding.kind)\t\(finding.hint)\n")
+        }
+        guard findings.isEmpty else {
+            throw UsageError(message: "ステージした変更に平文の秘密らしい値が\(findings.count)件あるので、コミットを止めた。.env なら pm import-env ファイル --item 名前 --write で移し、コードなら値を消して pm:// の参照と pm run で渡す")
+        }
+        env.writeErr("ステージした\(names.count)個のファイルに、平文の秘密は見つからなかった\n")
+    }
+
+    func installScanHook() throws {
+        let path = String(decoding: try git(["rev-parse", "--git-path", "hooks/pre-commit"]), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = try? env.readFile(path) {
+            if existing.contains("pm scan --staged") {
+                env.writeErr("\(path) はもう pm scan --staged を動かす\n")
+                return
+            }
+            throw UsageError(message: "\(path) はもうある。その中に pm scan --staged || exit 1 の1行を足す")
+        }
+        try env.writeTextFile(path, CLI.scanHook)
+        try env.makeExecutable(path)
+        env.writeErr("\(path) を作った。コミットのたびに、ステージした変更に平文の秘密がないか調べる\n")
     }
 
     func cmdSignIns(_ args: [String]) throws {

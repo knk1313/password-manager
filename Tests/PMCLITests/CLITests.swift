@@ -10,6 +10,8 @@ final class RecordingRunner: ProcessRunner {
     var timeout: TimeInterval? = nil
     var captureOutput = ""
     var captureExitCode: Int32 = 0
+    var captureOutputs: [String: String] = [:]
+    var captured: [[String]] = []
 
     func exec(_ command: [String], environment: [String: String]) throws -> Int32 {
         self.command = command
@@ -29,7 +31,8 @@ final class RecordingRunner: ProcessRunner {
         self.environment = environment
         self.directory = directory
         self.timeout = timeout
-        return CapturedOutput(exitCode: captureExitCode, output: Data(captureOutput.utf8))
+        captured.append(command)
+        return CapturedOutput(exitCode: captureExitCode, output: Data((captureOutputs[command.joined(separator: " ")] ?? captureOutput).utf8))
     }
 }
 
@@ -79,6 +82,7 @@ final class Harness {
     var processEnvironment: [String: String] = ["PATH": "/usr/bin"]
     var agent: AgentConnecting? = nil
     var nativePort: NativeMessagePort? = nil
+    var executables: [String] = []
 
     init() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-cli-\(UUID().uuidString)")
@@ -144,6 +148,7 @@ final class Harness {
             version: "test"
         )
         environment.writeTextFile = { path, text in self.files[path] = text }
+        environment.makeExecutable = { self.executables.append($0) }
         return CLI(environment: environment).run(args)
     }
 }
@@ -501,6 +506,44 @@ final class CLITests: XCTestCase {
         h.processEnvironment["CLAUDECODE"] = nil
         XCTAssertEqual(h.run("get", "proj", "--field", "TOKEN", answers: [pw]), 0, h.err)
         XCTAssertEqual(h.out.trimmingCharacters(in: .newlines), "dummy-locked")
+    }
+
+    func testScanStagedStopsCommitsThatAddPlainSecrets() throws {
+        let h = try Harness()
+        let syntheticKey = "sk-" + "ant-" + String(repeating: "Ab3", count: 8)
+        h.runner.captureOutputs = [
+            "git diff --cached --name-only -z --diff-filter=ACMR": ".env\0src/config.ts\0README.md\0",
+            "git show :.env": "API_TOKEN=dummy-plain-token-value\nREF=pm://A/b\n",
+            "git show :src/config.ts": "const fixture = \"ghp_dummy000000000000000000000000000000\"\nconst key = \"\(syntheticKey)\"\n",
+            "git show :README.md": "pm run --env-file .env -- npm test\n",
+        ]
+        XCTAssertEqual(h.run("scan", "--staged"), 2)
+        XCTAssertEqual(h.out, ".env:1\tAPI_TOKEN\t\(SecretScanner.nameKind)\t…（23文字）\nsrc/config.ts:2\t-\tAnthropic API キー\tsk-ant-…（31文字）\n")
+        XCTAssertFalse(h.out.contains("dummy-plain"))
+        XCTAssertTrue(h.err.contains("コミットを止めた"), h.err)
+        XCTAssertEqual(h.runner.captured.count, 4)
+
+        h.runner.captureOutputs["git diff --cached --name-only -z --diff-filter=ACMR"] = "README.md\0"
+        XCTAssertEqual(h.run("scan", "--staged"), 0, h.err)
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("見つからなかった"), h.err)
+
+        h.runner.captureExitCode = 128
+        XCTAssertEqual(h.run("scan", "--staged"), 2)
+        XCTAssertEqual(h.run("scan", "--staged", "--vault"), 2)
+    }
+
+    func testScanInstallsAPreCommitHookOnce() throws {
+        let h = try Harness()
+        h.runner.captureOutputs = ["git rev-parse --git-path hooks/pre-commit": ".git/hooks/pre-commit\n"]
+        XCTAssertEqual(h.run("scan", "--install-hook"), 0, h.err)
+        XCTAssertEqual(h.files[".git/hooks/pre-commit"], CLI.scanHook)
+        XCTAssertEqual(h.executables, [".git/hooks/pre-commit"])
+        XCTAssertEqual(h.run("scan", "--install-hook"), 0, h.err)
+        XCTAssertEqual(h.executables.count, 1)
+        h.files[".git/hooks/pre-commit"] = "#!/bin/sh\nnpm run lint\n"
+        XCTAssertEqual(h.run("scan", "--install-hook"), 2)
+        XCTAssertEqual(h.files[".git/hooks/pre-commit"], "#!/bin/sh\nnpm run lint\n")
     }
 
     func testSetGenerateStoresAValueWithoutPrintingIt() throws {
