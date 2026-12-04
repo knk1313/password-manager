@@ -142,7 +142,7 @@ public struct CLI {
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
       pm autofill 項目 [anywhere|host|never]   Chrome で入力する範囲を出す・変える（サイト全体・そのホストだけ・入力しない）
-      pm watchtower [--ignored]                弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す
+      pm watchtower [--ignored | --score]      弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す（--score で 1000点満点のスコア）
       pm watchtower ignore 項目 問題... | unignore 項目 [問題...]
                                              項目の警告を無視する / 戻す（問題は weak・reused・http・2fa など）
       pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
@@ -774,8 +774,9 @@ public struct CLI {
     func cmdWatchtower(_ args: [String]) throws {
         if args.first == "ignore" { return try cmdWatchtowerIgnore(Array(args.dropFirst()), ignore: true) }
         if args.first == "unignore" { return try cmdWatchtowerIgnore(Array(args.dropFirst()), ignore: false) }
-        let parsed = try parseArguments(args, flags: ["ignored"])
+        let parsed = try parseArguments(args, flags: ["ignored", "score"])
         guard parsed.positionals.isEmpty else { throw UsageError(message: "watchtower は項目を受け取らない（無視するなら pm watchtower ignore 項目 問題）") }
+        guard !(parsed.has("ignored") && parsed.has("score")) else { throw UsageError(message: "--ignored と --score は一緒に使えない") }
         let (session, _) = try unlock()
         let support = env.store.supportDirectory
         let twoFactor = (try? Data(contentsOf: support.appendingPathComponent("2fa-directory.json")))
@@ -783,6 +784,15 @@ public struct CLI {
         let breaches = (try? Data(contentsOf: support.appendingPathComponent("breaches.json")))
             .flatMap { try? BreachedSites(parsing: $0) }
         let report = Watchtower.analyze(session.contents.items, twoFactor: twoFactor, breaches: breaches, now: env.now())
+        let score = WatchtowerScore.compute(session.contents.items, report: report)
+        if parsed.has("score") {
+            guard let score else {
+                env.writeErr("スコアを出せるパスワードがない\n")
+                return
+            }
+            env.writeOut("\(score.value)\t\(score.label)\t\(score.counted)\n")
+            return
+        }
         if parsed.has("ignored") {
             let ignoredItems = session.contents.activeItems
                 .filter { !$0.watchtowerIgnored.isEmpty }
@@ -803,6 +813,7 @@ public struct CLI {
             env.writeOut("\(item.title)\t\(report.issues(for: item.id).joined(separator: "・"))\t\(item.id.uuidString.lowercased())\n")
         }
         if flagged.isEmpty { env.writeErr("問題のある項目はない\n") }
+        if let score { env.writeErr("スコア: \(score.summary)\n") }
         if report.ignoredCount > 0 {
             env.writeErr("ほかに \(report.ignoredCount)件の項目で警告を無視している（pm watchtower --ignored で出す）\n")
         }

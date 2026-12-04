@@ -323,6 +323,19 @@ struct WatchtowerSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let score = WatchtowerScore.compute(model.contents.items, report: report) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(score.value)")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(score.value >= 700 ? Color.green : score.value >= 500 ? Color.orange : Color.red)
+                    Text("/ \(WatchtowerScore.maximum)・\(score.label)")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("パスワード \(score.counted)件の強さ・使い回し・漏えいから計算")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             HStack {
                 summary("漏えい", report.compromised.count)
                 summary("使い回し", Set(report.reused.flatMap { $0 }).count)

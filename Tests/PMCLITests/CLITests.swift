@@ -901,6 +901,23 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(h.out.contains("Dummy Kiosk\t弱いパスワード"), h.out)
     }
 
+    func testWatchtowerScore() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("watchtower", "--score", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("スコアを出せるパスワードがない"), h.err)
+        h.run("add", "Dummy Kiosk", "--category", "login", answers: [pw], stdin: "1234\n")
+        h.run("add", "Dummy Shop", "--category", "login", answers: [pw], stdin: "dummy-Shop-Pass-7319-kettle\n")
+        XCTAssertEqual(h.run("watchtower", "--score", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "500\t普通\t2\n")
+        XCTAssertEqual(h.run("watchtower", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("スコア: 500 / 1000（普通、パスワード 2件）"), h.err)
+        XCTAssertEqual(h.run("watchtower", "ignore", "Dummy Kiosk", "weak", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("watchtower", "--score", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "1000\tとても良い\t2\n")
+        XCTAssertEqual(h.run("watchtower", "--score", "--ignored"), 2)
+    }
+
     func testAutofillShowsAndChangesTheBehavior() throws {
         let h = try initialized()
         h.run("add", "Dummy Shop", "--category", "login", answers: [pw], stdin: "dummy-pass-1\n")
