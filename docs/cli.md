@@ -1,0 +1,29 @@
+# pm のコマンド
+
+README で触れていないものも含めたコマンドの一覧。オプションまで含めた全体は `pm help` で出る。
+
+| コマンド | すること |
+|---|---|
+| `pm read pm://項目/フィールド` | 参照の値を出す |
+| `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
+| `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
+| `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
+| `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
+| `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |
+| `pm passwd` | マスターパスワードを変える |
+| `pm secret-key` | Secret Key を表示する |
+| `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
+| `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
+| `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |
+| `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
+| `pm scan [DIR...] [--vault]` | `.env` と `.npmrc` に平文で残ったトークンを探す。値は先頭の数文字だけ出す |
+| `pm plugin list` / `pm plugin clear 名前` | シェルプラグインの一覧を出す / 外す。[plugins.md](plugins.md) |
+
+## pm scan が見るもの
+
+- ファイル名が `.env`、`.env.*`、`*.env`、`.npmrc` のもの。256 KB を超えるファイルは読まない
+- `.git`、`node_modules`、`.build`、`vendor`、`.venv`、`Library` などは中に入らない。シンボリックリンクはたどらない
+- GitHub・GitLab・npm・AWS・Slack・Anthropic・OpenAI・Stripe・Google・Hugging Face のトークンの形と、秘密鍵の先頭行
+- 名前に `TOKEN`・`SECRET`・`PASSWORD`・`API_KEY` などを含み、8文字以上で、`changeme` や `${…}` のような仮の値でないもの。`.env.example` などのひな形では、名前だけでは知らせない
+- `pm://` の参照は平文ではないので知らせない
+- `--vault` を付けると、マスターパスワードで開き、同じ値を持つ項目の名前を出す。比べるのは手元のメモリの中だけ

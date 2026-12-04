@@ -134,6 +134,7 @@ public struct CLI {
                                              パスワードを作って出す（保存しない）
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
+      pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
       pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
       pm export --format csv|json [--out F] [--force]
                                              保管庫を平文で書き出す（毎回マスターパスワードを聞く。--out は 0600）
@@ -190,6 +191,7 @@ public struct CLI {
             case "export": try cmdExport(rest)
             case "run": return try cmdRun(rest)
             case "plugin": return try cmdPlugin(rest)
+            case "scan": try cmdScan(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
             case "backup": try cmdBackup(rest)
@@ -605,6 +607,42 @@ public struct CLI {
             if options.kind == .memorable { options.wordCount = length } else { options.length = length }
         }
         env.writeOut(PasswordGenerator.generate(options) + "\n")
+    }
+
+    func cmdScan(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["vault"])
+        let roots = parsed.positionals.isEmpty ? ["."] : parsed.positionals
+        var result = SecretScanResult()
+        for root in roots {
+            let url = URL(fileURLWithPath: root).standardizedFileURL
+            guard FileManager.default.fileExists(atPath: url.path) else { throw UsageError(message: "\(root) がない") }
+            let part = SecretScanner.scan(directory: url)
+            result.findings += part.findings
+            result.filesScanned += part.filesScanned
+            result.unreadable += part.unreadable
+            result.truncated = result.truncated || part.truncated
+        }
+        var owners = [String?](repeating: nil, count: result.findings.count)
+        if parsed.has("vault"), !result.findings.isEmpty {
+            let (session, _) = try unlock()
+            owners = SecretScanner.vaultMatches(result.findings, in: session.contents)
+        }
+        for (finding, owner) in zip(result.findings, owners) {
+            var line = "\(finding.path):\(finding.line)\t\(finding.key)\t\(finding.kind)\t\(finding.hint)"
+            if let owner { line += "\t保管庫の「\(owner)」と同じ値" }
+            env.writeOut(line + "\n")
+        }
+        if result.findings.isEmpty {
+            env.writeErr("平文のトークンは見つからなかった（\(result.filesScanned)個のファイルを調べた）\n")
+        } else {
+            env.writeErr("\(result.fileCount)個のファイルに、平文のトークンらしい値が\(result.findings.count)件ある。pm import-env ファイル --item 名前 で保管庫に移し、参照に置き換える\n")
+        }
+        if !result.unreadable.isEmpty {
+            env.writeErr("読めなかったもの（大きすぎるか権限がない）: \(result.unreadable.count)件\n")
+        }
+        if result.truncated {
+            env.writeErr("ファイルが多すぎるので、途中で止めた。フォルダーを絞って調べる\n")
+        }
     }
 
     func cmdImportEnv(_ args: [String]) throws {
