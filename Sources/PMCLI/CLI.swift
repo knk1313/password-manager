@@ -165,6 +165,8 @@ public struct CLI {
       pm edit 項目 [--title T] [--username U] [--url U]... [--add-url U]... [--remove-url U]...
                                              タイトル・ユーザー名・URL を変える（--url は全部置き換える）
       pm set 項目 フィールド [--create] [--section S]  フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
+      pm set 項目 フィールド --generate [--length N] [--no-symbols] [--create]
+                                             ランダムな値を作って設定し、値は出さずに参照を出す（既定32文字）
       pm ask 項目 フィールド [--note 理由]       値を本人にアプリで入れてもらって保存し、参照を出す（AI エージェント向け。値は通らない）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
       pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
@@ -830,15 +832,25 @@ public struct CLI {
     }
 
     func cmdSet(_ args: [String]) throws {
-        let parsed = try parseArguments(args, values: ["section"], flags: ["create"])
+        let parsed = try parseArguments(args, values: ["section", "length"], flags: ["create", "generate", "no-symbols"])
         guard parsed.positionals.count == 2 else { throw UsageError(message: "set には項目とフィールドを渡す") }
         let (title, field) = (parsed.positionals[0], parsed.positionals[1])
         let section = parsed.value("section")?.trimmingCharacters(in: .whitespaces)
         if section != nil, Item.builtInFields.contains(field.lowercased()) {
             throw UsageError(message: "--section は自分で足したフィールドにだけ付けられる")
         }
-        let value = try readSecretValue(label: field)
-        if section == nil, try storeThroughApp(value, reference: SecretReference(item: title, field: field), create: parsed.has("create"), command: "pm set \(title) \(field)") {
+        let value: String
+        if parsed.has("generate") {
+            value = try CLI.generatedSecret(length: parsed.value("length"), symbols: !parsed.has("no-symbols"))
+        } else {
+            if parsed.value("length") != nil || parsed.has("no-symbols") {
+                throw UsageError(message: "--length と --no-symbols は --generate と一緒に使う")
+            }
+            value = try readSecretValue(label: field)
+        }
+        let reference = SecretReference(item: title, field: field)
+        if section == nil, try storeThroughApp(value, reference: reference, create: parsed.has("create"), command: "pm set \(title) \(field)") {
+            if parsed.has("generate") { env.writeOut(reference.description + "\n") }
             return
         }
         let (session, _) = try unlock()
@@ -848,6 +860,18 @@ public struct CLI {
             stored = try contents.store(value, item: title, field: field, section: section, create: parsed.has("create"), at: env.now())
         }
         env.writeErr(stored?.created == true ? "\(title) を作って \(field) を設定した\n" : "\(title) の \(field) を設定した\n")
+        if parsed.has("generate") { env.writeOut(reference.description + "\n") }
+    }
+
+    static func generatedSecret(length text: String?, symbols: Bool) throws -> String {
+        var options = GeneratorOptions(length: 32, symbols: symbols)
+        if let text {
+            guard let length = Int(text), PasswordGenerator.lengthRange.contains(length) else {
+                throw UsageError(message: "--length は \(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound) の数にする")
+            }
+            options.length = length
+        }
+        return PasswordGenerator.generate(options)
     }
 
     func storeThroughApp(_ value: String, reference: SecretReference, create: Bool, command: String) throws -> Bool {

@@ -503,6 +503,26 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.out.trimmingCharacters(in: .newlines), "dummy-locked")
     }
 
+    func testSetGenerateStoresAValueWithoutPrintingIt() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("set", "Local DB", "PASSWORD", "--generate", "--create", "--length", "20", "--no-symbols", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "pm://Local%20DB/PASSWORD\n")
+        XCTAssertEqual(h.run("read", "pm://Local%20DB/PASSWORD", answers: [pw]), 0, h.err)
+        let value = h.out
+        XCTAssertEqual(value.count, 20)
+        XCTAssertTrue(value.allSatisfy { $0.isLetter || $0.isNumber }, value)
+        XCTAssertEqual(h.run("set", "Local DB", "PASSWORD", "--length", "20", answers: [pw], stdin: "dummy"), 2)
+        XCTAssertEqual(h.run("set", "Local DB", "PASSWORD", "--generate", "--length", "4", answers: [pw]), 2)
+
+        let agent = FakeAgent(AgentResponse(status: .ok))
+        h.agent = agent
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("set", "Local DB", "TOKEN", "--generate", "--create"), 0, h.err)
+        XCTAssertEqual(h.out, "pm://Local%20DB/TOKEN\n")
+        XCTAssertEqual(agent.requests.last?.value?.count, 32)
+        XCTAssertFalse(h.err.contains(agent.requests.last?.value ?? "-"))
+    }
+
     func testSetCreateAndRead() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("set", "Tokens", "GITHUB_TOKEN", answers: [pw], stdin: "dummy-token"), 1)

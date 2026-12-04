@@ -16,6 +16,7 @@ struct MCPServer {
     To use a secret, put a pm:// reference (from list_items) in a .env file or in env, then call run_command. \
     The command gets the real values, and any value that shows up in its output is replaced with <concealed by pm>.
     Never ask the user to paste a secret into the chat: when you need a new secret, call ask_user_for_secret. \
+    When you need a new random password or token (for a local database, a webhook signing key), call generate_secret. \
     If a .env still holds plain secrets (see env_status), call import_env: it moves the values into pm and rewrites the file with references, without showing you the values.
     The Password Manager app asks the user to approve access with Touch ID; if it is locked or closed, ask the user to open and unlock it.
     """
@@ -91,6 +92,7 @@ struct MCPServer {
             case "ask_user_for_secret": text = try askUser(arguments)
             case "save_secret": text = try saveSecret(arguments)
             case "import_env": text = try importEnv(arguments)
+            case "generate_secret": text = try generateSecret(arguments)
             default: text = try envStatus(arguments)
             }
             return ["content": [["type": "text", "text": text]], "isError": false]
@@ -207,6 +209,20 @@ struct MCPServer {
             throw UsageError(message: "Password Manager アプリが開いていないかロック中。アプリを開いて解錠してから、もう一度呼ぶ")
         }
         return "Saved. Use this reference instead of the value: \(reference.description)"
+    }
+
+    func generateSecret(_ arguments: [String: Any]) throws -> String {
+        let reference = try target(arguments)
+        var length: String?
+        if let value = arguments["length"] {
+            guard let number = MCPServer.number(value) else { throw MCPToolError(message: "length must be a number") }
+            length = String(Int(number))
+        }
+        let value = try CLI.generatedSecret(length: length, symbols: arguments["symbols"] as? Bool ?? true)
+        guard try cli.storeThroughApp(value, reference: reference, create: true, command: "pm mcp generate_secret \(reference.item) \(reference.field)") else {
+            throw UsageError(message: "Password Manager アプリが開いていないかロック中。アプリを開いて解錠してから、もう一度呼ぶ")
+        }
+        return "Generated a random value and saved it. Use this reference instead of the value: \(reference.description)"
     }
 
     struct EnvEntry: Encodable {
@@ -362,6 +378,22 @@ struct MCPServer {
                     "value": ["type": "string", "description": "The secret value"],
                 ],
                 "required": ["item", "field", "value"],
+            ],
+            "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "generate_secret",
+            "title": "Generate a secret",
+            "description": "Make a new random password or token, save it in pm, and get its pm:// reference. The value never reaches you. Use it for passwords you set up yourself, such as a local database password or a signing key, then pass the reference to run_command.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "item": ["type": "string", "description": "Item title. A new API credential item is made if it does not exist."],
+                    "field": ["type": "string", "description": "Field name, usually the environment variable name, e.g. POSTGRES_PASSWORD"],
+                    "length": ["type": "number", "description": "Length, 8 to 100 (default 32)"],
+                    "symbols": ["type": "boolean", "description": "Include symbols such as - _ . ! (default true). Turn off for values that go into URLs."],
+                ],
+                "required": ["item", "field"],
             ],
             "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": false],
         ],
