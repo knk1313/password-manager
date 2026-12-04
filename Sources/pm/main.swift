@@ -108,6 +108,72 @@ struct SystemRunner: ProcessRunner {
         group.wait()
         return process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
     }
+
+    func capture(_ command: [String], environment: [String: String], directory: String?, timeout: TimeInterval) throws -> CapturedOutput {
+        var name = command[0]
+        if let directory, name.contains("/"), !name.hasPrefix("/") {
+            name = (directory as NSString).appendingPathComponent(name)
+        }
+        guard let path = findExecutable(name, path: environment["PATH"]) else {
+            throw CommandNotFound(name: command[0])
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = Array(command.dropFirst())
+        process.environment = environment
+        if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory) }
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        let collected = CapturedBuffer()
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            while true {
+                let chunk = pipe.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                collected.append(chunk)
+            }
+            finished.signal()
+        }
+        let timer = DispatchWorkItem {
+            guard process.isRunning else { return }
+            collected.markTimedOut()
+            process.terminate()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
+        process.waitUntilExit()
+        timer.cancel()
+        _ = finished.wait(timeout: .now() + 5)
+        let status = process.terminationReason == .uncaughtSignal ? 128 + process.terminationStatus : process.terminationStatus
+        return collected.result(exitCode: status)
+    }
+}
+
+final class CapturedBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var timedOut = false
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard data.count < CapturedOutput.limit else { return }
+        data.append(chunk.prefix(CapturedOutput.limit - data.count))
+    }
+
+    func markTimedOut() {
+        lock.lock()
+        timedOut = true
+        lock.unlock()
+    }
+
+    func result(exitCode: Int32) -> CapturedOutput {
+        lock.lock()
+        defer { lock.unlock() }
+        return CapturedOutput(exitCode: exitCode, output: data, timedOut: timedOut)
+    }
 }
 
 #if canImport(AppKit)
