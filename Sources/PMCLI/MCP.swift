@@ -15,8 +15,8 @@ struct MCPServer {
     pm keeps the user's passwords and API tokens encrypted on this Mac. Secret values never reach you.
     To use a secret, put a pm:// reference (from list_items) in a .env file or in env, then call run_command. \
     The command gets the real values, and any value that shows up in its output is replaced with <concealed by pm>.
-    Never ask the user to paste a secret into the chat. If a .env still holds plain secrets (see env_status), \
-    ask the user to move them with `pm import-env FILE --item NAME` in their own terminal.
+    Never ask the user to paste a secret into the chat: when you need a new secret, call ask_user_for_secret. \
+    If a .env still holds plain secrets (see env_status), ask the user to move them with `pm import-env FILE --item NAME` in their own terminal.
     The Password Manager app asks the user to approve access with Touch ID; if it is locked or closed, ask the user to open and unlock it.
     """
 
@@ -88,6 +88,8 @@ struct MCPServer {
             switch name {
             case "list_items": text = try listItems(arguments)
             case "run_command": text = try runCommand(arguments)
+            case "ask_user_for_secret": text = try askUser(arguments)
+            case "save_secret": text = try saveSecret(arguments)
             default: text = try envStatus(arguments)
             }
             return ["content": [["type": "text", "text": text]], "isError": false]
@@ -182,6 +184,28 @@ struct MCPServer {
         lines.append("output:")
         lines.append(MCPServer.shorten(String(decoding: output, as: UTF8.self)))
         return lines.joined(separator: "\n")
+    }
+
+    func target(_ arguments: [String: Any]) throws -> SecretReference {
+        guard let item = arguments["item"] as? String, !item.isEmpty, let field = arguments["field"] as? String, !field.isEmpty else {
+            throw MCPToolError(message: "item and field are required, e.g. {\"item\": \"Stripe\", \"field\": \"STRIPE_SECRET_KEY\"}")
+        }
+        return SecretReference(item: item, field: field)
+    }
+
+    func askUser(_ arguments: [String: Any]) throws -> String {
+        let reference = try target(arguments)
+        let stored = try cli.askThroughApp(reference, note: arguments["reason"] as? String, command: "pm mcp ask_user_for_secret \(reference.item) \(reference.field)")
+        return "The user entered the value in the Password Manager app and it was saved. Use this reference: \(stored)"
+    }
+
+    func saveSecret(_ arguments: [String: Any]) throws -> String {
+        let reference = try target(arguments)
+        guard let value = arguments["value"] as? String, !value.isEmpty else { throw MCPToolError(message: "value is required") }
+        guard try cli.storeThroughApp(value, reference: reference, create: true, command: "pm mcp save_secret \(reference.item) \(reference.field)") else {
+            throw UsageError(message: "Password Manager アプリが開いていないかロック中。アプリを開いて解錠してから、もう一度呼ぶ")
+        }
+        return "Saved. Use this reference instead of the value: \(reference.description)"
     }
 
     struct EnvEntry: Encodable {
@@ -293,6 +317,36 @@ struct MCPServer {
                 "required": ["command"],
             ],
             "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": true],
+        ],
+        [
+            "name": "ask_user_for_secret",
+            "title": "Ask the user for a secret",
+            "description": "Ask the user to type a secret (an API key, a token) into the Password Manager app. The value is saved in pm and never reaches you; you get its pm:// reference to put in .env. Use this instead of asking the user to paste a secret into the chat.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "item": ["type": "string", "description": "Item title, e.g. Stripe. A new API credential item is made if it does not exist."],
+                    "field": ["type": "string", "description": "Field name, usually the environment variable name, e.g. STRIPE_SECRET_KEY"],
+                    "reason": ["type": "string", "description": "One sentence shown to the user about why the secret is needed"],
+                ],
+                "required": ["item", "field"],
+            ],
+            "annotations": ["readOnlyHint": false, "destructiveHint": false, "openWorldHint": false],
+        ],
+        [
+            "name": "save_secret",
+            "title": "Save a secret",
+            "description": "Save a secret you already have (for example one a command just created) into pm, and get its pm:// reference. Overwriting an existing value asks the user with Touch ID; the old value stays in the item's history.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "item": ["type": "string", "description": "Item title. A new API credential item is made if it does not exist."],
+                    "field": ["type": "string", "description": "Field name, usually the environment variable name"],
+                    "value": ["type": "string", "description": "The secret value"],
+                ],
+                "required": ["item", "field", "value"],
+            ],
+            "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": false],
         ],
         [
             "name": "env_status",

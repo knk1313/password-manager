@@ -634,6 +634,8 @@ final class AppModelAgentTests: XCTestCase {
     var biometrics: FakeBiometrics!
     let clock = Box(Date(timeIntervalSince1970: 1_000_000))
     let terminal = Box(TerminalSession(key: "tty:1", name: "zsh"))
+    let asks = Box<[SecretAsk]>([])
+    let typed = Box<String?>("dummy-typed-token")
 
     override func setUp() async throws {
         directory = URL(fileURLWithPath: "/tmp/pmui-\(UUID().uuidString.prefix(8))")
@@ -660,7 +662,11 @@ final class AppModelAgentTests: XCTestCase {
             biometrics: biometrics,
             clipboard: ClipboardManager(pasteboard: NSPasteboard(name: NSPasteboard.Name("pm-ui-agent-\(UUID().uuidString)"))),
             terminalSession: { _ in terminal.value },
-            now: { clock.value }
+            now: { clock.value },
+            askSecret: { [asks, typed] ask in
+                asks.value.append(ask)
+                return typed.value
+            }
         )
         await model.createVault(password: password, confirmation: password)
         model.save(Item(category: .apiCredential, title: "Tokens", customFields: [CustomField(label: "TOKEN", value: "dummy-token-1")]))
@@ -862,6 +868,42 @@ final class AppModelAgentTests: XCTestCase {
         _ = await model.handleAgentRequest(request, from: peer)
         XCTAssertEqual(biometrics.prompts, 2)
         XCTAssertEqual(model.agentGrants.count, 2)
+    }
+
+    func testAgentsStoreAndAskForValues() async throws {
+        let model = await makeModel()
+        let store = AgentRequest(kind: .store, command: "Claude Code から pm set", references: ["pm://Stripe/STRIPE_KEY"], value: "dummy-stripe-1")
+        let created = await model.handleAgentRequest(store, from: peer)
+        XCTAssertEqual(created.status, .ok, created.message ?? "")
+        XCTAssertEqual(created.values, ["pm://Stripe/STRIPE_KEY"])
+        XCTAssertEqual(biometrics.prompts, 1)
+        let stripe = try XCTUnwrap(model.contents.items.first { $0.title == "Stripe" })
+        XCTAssertEqual(stripe.value(forField: "STRIPE_KEY"), "dummy-stripe-1")
+
+        var overwrite = store
+        overwrite.value = "dummy-stripe-2"
+        biometrics.succeeds = false
+        let refused = await model.handleAgentRequest(overwrite, from: peer)
+        XCTAssertEqual(refused.status, .denied)
+        XCTAssertEqual(biometrics.prompts, 2)
+        biometrics.succeeds = true
+        let replaced = await model.handleAgentRequest(overwrite, from: peer)
+        XCTAssertEqual(replaced.status, .ok)
+        XCTAssertEqual(model.contents.items.first { $0.title == "Stripe" }?.value(forField: "STRIPE_KEY"), "dummy-stripe-2")
+
+        let ask = AgentRequest(kind: .ask, command: "Claude Code から pm ask", name: "dummy reason", references: ["pm://OpenAI/OPENAI_API_KEY"])
+        let answered = await model.handleAgentRequest(ask, from: peer)
+        XCTAssertEqual(answered.values, ["pm://OpenAI/OPENAI_API_KEY"])
+        XCTAssertNil(answered.message?.range(of: "dummy-typed-token"))
+        XCTAssertEqual(asks.value.last?.requester, "zsh")
+        XCTAssertEqual(asks.value.last?.note, "dummy reason")
+        XCTAssertEqual(asks.value.last?.replacing, false)
+        XCTAssertEqual(model.contents.items.first { $0.title == "OpenAI" }?.value(forField: "OPENAI_API_KEY"), "dummy-typed-token")
+
+        typed.value = nil
+        let declined = await model.handleAgentRequest(ask, from: peer)
+        XCTAssertEqual(declined.status, .denied)
+        XCTAssertEqual(asks.value.last?.replacing, true)
     }
 
     func testBrowserSavesLoginsIntoTheVault() async throws {

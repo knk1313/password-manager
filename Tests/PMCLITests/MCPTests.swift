@@ -50,7 +50,7 @@ final class MCPTests: XCTestCase {
         XCTAssertNotNil((first["capabilities"] as? [String: Any])?["tools"])
         XCTAssertTrue((first["instructions"] as? String)?.contains("pm://") ?? false)
         let tools = try XCTUnwrap((replies[1]["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["list_items", "run_command", "env_status"])
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["list_items", "run_command", "ask_user_for_secret", "save_secret", "env_status"])
         XCTAssertNotNil(replies[2]["result"] as? [String: Any])
         XCTAssertEqual((replies[3]["error"] as? [String: Any])?["code"] as? Int, -32601)
         XCTAssertEqual((replies[4]["error"] as? [String: Any])?["code"] as? Int, -32700)
@@ -155,5 +155,32 @@ final class MCPTests: XCTestCase {
         XCTAssertTrue(short.hasSuffix("bbbb"))
         XCTAssertTrue(short.contains("20000 文字省略"))
         XCTAssertEqual(MCPServer.shorten("dummy"), "dummy")
+    }
+
+    func testAskAndSaveGoThroughTheApp() throws {
+        let h = try initialized()
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["pm://Stripe/STRIPE_KEY"], message: "Stripe を作って STRIPE_KEY を保存した"))
+        h.agent = agent
+        let replies = try serve(h, [
+            initialize,
+            request(2, "tools/call", ["name": "ask_user_for_secret", "arguments": ["item": "Stripe", "field": "STRIPE_KEY", "reason": "dummy reason"]]),
+            request(3, "tools/call", ["name": "save_secret", "arguments": ["item": "Stripe", "field": "STRIPE_KEY", "value": "dummy-saved"]]),
+            request(4, "tools/call", ["name": "save_secret", "arguments": ["item": "Stripe", "field": "STRIPE_KEY"]]),
+        ])
+        XCTAssertTrue(try toolText(replies[1]).0.contains("pm://Stripe/STRIPE_KEY"))
+        XCTAssertEqual(agent.requests[0].kind, .ask)
+        XCTAssertEqual(agent.requests[0].name, "dummy reason")
+        XCTAssertEqual(agent.requests[0].command, "dummy-client から pm mcp ask_user_for_secret Stripe STRIPE_KEY")
+        XCTAssertFalse(try toolText(replies[2]).1)
+        XCTAssertEqual(agent.requests[1].kind, .store)
+        XCTAssertEqual(agent.requests[1].value, "dummy-saved")
+        XCTAssertFalse(h.out.contains("dummy-saved"))
+        XCTAssertTrue(try toolText(replies[3]).1)
+        XCTAssertEqual(agent.requests.count, 2)
+
+        agent.response = AgentResponse(status: .denied, message: "値は入れられなかった")
+        let denied = try serve(h, [request(1, "tools/call", ["name": "ask_user_for_secret", "arguments": ["item": "Stripe", "field": "STRIPE_KEY"]])])
+        XCTAssertEqual(try toolText(denied[0]).0, "値は入れられなかった")
+        XCTAssertTrue(try toolText(denied[0]).1)
     }
 }

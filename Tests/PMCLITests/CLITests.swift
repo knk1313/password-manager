@@ -571,6 +571,38 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("ls"), 1)
     }
 
+    func testSetAndAskGoThroughTheApp() throws {
+        let h = try initialized()
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["pm://Stripe/KEY"], message: "Stripe を作って KEY を保存した"))
+        h.agent = agent
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("set", "Stripe", "KEY", "--create", stdin: "dummy-stripe\n"), 0, h.err)
+        XCTAssertEqual(agent.requests.last?.kind, .store)
+        XCTAssertEqual(agent.requests.last?.value, "dummy-stripe")
+        XCTAssertEqual(agent.requests.last?.create, true)
+        XCTAssertEqual(agent.requests.last?.references, ["pm://Stripe/KEY"])
+        XCTAssertEqual(agent.requests.last?.command, "Claude Code から pm set Stripe KEY")
+        XCTAssertTrue(h.err.contains("Stripe を作って KEY を保存した"))
+
+        XCTAssertEqual(h.run("ask", "Stripe", "KEY", "--note", "dummy reason"), 0, h.err)
+        XCTAssertEqual(h.out, "pm://Stripe/KEY\n")
+        XCTAssertEqual(agent.requests.last?.kind, .ask)
+        XCTAssertEqual(agent.requests.last?.name, "dummy reason")
+
+        agent.response = AgentResponse(status: .denied, message: "値は入れられなかった")
+        XCTAssertEqual(h.run("ask", "Stripe", "KEY"), 1)
+        agent.response = AgentResponse(status: .locked)
+        XCTAssertEqual(h.run("ask", "Stripe", "KEY"), 2)
+        XCTAssertEqual(h.run("set", "Local", "KEY", "--create", answers: [pw], stdin: "dummy-local\n"), 0, h.err)
+        h.agent = nil
+        XCTAssertEqual(h.run("ask", "Stripe", "KEY"), 2)
+        XCTAssertTrue(h.err.contains("アプリにつながらない"))
+        h.processEnvironment["CLAUDECODE"] = nil
+        XCTAssertEqual(h.run("ls", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains("Local"))
+        XCTAssertFalse(h.out.contains("Stripe"))
+    }
+
     func testAgentRunsWithEnvFile() throws {
         let h = try initialized()
         let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-a", nil]))
