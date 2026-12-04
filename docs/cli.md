@@ -34,7 +34,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm vault` | 保管庫の場所を出す。`pm vault move フォルダ` で iCloud Drive などに移し、別の Mac では `pm vault use ファイル` で指す。[sync.md](sync.md) |
-| `pm watchtower` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。2段階認証と漏えいしたサイトは、アプリで取った一覧を使う（ネットには出ない） |
+| `pm watchtower [--score]` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。`--score` は 1000点満点のスコアを `点\t評価\t数えた件数` で出す。2段階認証と漏えいしたサイトは、アプリで取った一覧を使う（ネットには出ない） |
 | `pm watchtower ignore 項目 問題...` | その項目のその警告を出さない（直せない PIN の弱さなど）。問題は `weak`・`reused`・`http`・`compromised`・`breached-site`・`2fa`・`expired`・`expiring`。`unignore 項目 [問題...]` で戻し、`pm watchtower --ignored` で一覧を出す |
 | `pm autofill 項目 [anywhere\|host\|never]` | Chrome で入力する範囲を出す・変える。`host` はそのホストだけ（サブドメインに出さない）、`never` は一覧にも出さない |
 | `pm gen --rules "決まり" [--length N]` | サイトの決まり（Apple の `passwordrules` の書き方）に合うパスワードを作る。`required`・`allowed`・`minlength`・`maxlength`・`max-consecutive` を読む |
