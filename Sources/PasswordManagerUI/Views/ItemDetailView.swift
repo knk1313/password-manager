@@ -13,6 +13,10 @@ struct ItemDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                if let deletedAt = item.deletedAt, let purgeDate = item.purgeDate {
+                    Label("\(deletedAt.formatted(date: .abbreviated, time: .shortened)) に削除した。\(purgeDate.formatted(date: .abbreviated, time: .omitted)) に完全に消える。", systemImage: "trash")
+                        .foregroundStyle(.secondary)
+                }
                 if !issues.isEmpty {
                     Label(issues.joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
                         .foregroundStyle(.orange)
@@ -109,17 +113,30 @@ struct ItemDetailView: View {
                     .keyboardShortcut("c", modifiers: [.command, .option])
                     .help("ワンタイムパスワードをコピー（⌥⌘C）")
                 }
-                if item.isArchived {
+                if item.isDeleted {
+                    Button {
+                        model.restoreFromTrash(item.id)
+                    } label: {
+                        Label("元に戻す", systemImage: "arrow.uturn.backward")
+                    }
+                    Button(role: .destructive) {
+                        confirmingDelete = true
+                    } label: {
+                        Label("完全に削除", systemImage: "trash.slash")
+                    }
+                } else if item.isArchived {
                     Button {
                         model.setArchived(item.id, false)
                     } label: {
                         Label("戻す", systemImage: "arrow.uturn.backward")
                     }
                     Button(role: .destructive) {
-                        confirmingDelete = true
+                        model.moveToTrash(item.id)
                     } label: {
-                        Label("完全に削除", systemImage: "trash")
+                        Label("削除", systemImage: "trash")
                     }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .help("削除（⌘⌫）")
                 } else {
                     Button {
                         editing = true
@@ -128,6 +145,13 @@ struct ItemDetailView: View {
                     }
                     .keyboardShortcut("e", modifiers: .command)
                     .help("編集（⌘E）")
+                    Button(role: .destructive) {
+                        model.moveToTrash(item.id)
+                    } label: {
+                        Label("削除", systemImage: "trash")
+                    }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .help("削除（⌘⌫）")
                 }
             }
         }
@@ -156,7 +180,7 @@ struct ItemDetailView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if !item.isArchived {
+            if item.isActive {
                 Button {
                     model.toggleFavorite(item.id)
                 } label: {

@@ -14,7 +14,7 @@
 - **Quick Access**：⌥⌘\ で開く検索窓から、コピーや自動入力をする（[サポート](https://support.1password.com/quick-access/)）→ 採る（自動入力は除く）
 - **Watchtower**：弱い・使い回し・http・期限切れを手元で調べる。漏洩の確認は SHA-1 の先頭5文字だけを Have I Been Pwned に送る（[サポート](https://support.1password.com/watchtower-privacy/)）→ 採った
 - **項目の種類**：ログイン、パスワード、セキュアノート、API クレデンシャル、クレジットカード、ID、SSH 鍵など22種。カスタムフィールドとセクション（[サポート](https://support.1password.com/item-categories)）→ まず4種とカスタムフィールド
-- **アーカイブと削除**：アーカイブ、最近削除（30日）、完全に削除。項目の履歴（[サポート](https://support.1password.com/archive-delete-items/)）→ アーカイブとパスワードの履歴を採った
+- **アーカイブと削除**：アーカイブ、最近削除（30日）、完全に削除。項目の履歴（[サポート](https://support.1password.com/archive-delete-items/)）→ アーカイブ、最近削除（30日）、パスワードの履歴を採った
 - **CLI の参照**：`op://保管庫/項目/[セクション/]フィールド`、`?attribute=otp`、`op run`・`op inject`（[参照の書き方](https://www.1password.dev/cli/secret-reference-syntax.md)）→ `pm://項目/フィールド` と `pm run` にした。保管庫は1つなので省く
 - **SSH エージェント**：秘密鍵を外に出さず、署名のたびにアプリで承認する → 今後
 

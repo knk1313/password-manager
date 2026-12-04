@@ -36,7 +36,7 @@ public enum Watchtower {
         now: Date = Date()
     ) -> WatchtowerReport {
         var report = WatchtowerReport()
-        let active = items.filter { !$0.isArchived }
+        let active = items.filter(\.isActive)
         for item in active.sorted(by: { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }) {
             guard let expiry = item.expiresAt else { continue }
             switch Expiry.status(of: expiry, at: now) {

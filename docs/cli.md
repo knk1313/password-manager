@@ -9,7 +9,8 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm add 名前 --category db\|server\|wifi` | データベース・サーバー・Wi-Fi の項目を作る。パスワードを聞き、ホストなどの欄は `pm set` で入れる |
 | `pm read pm://DB/connection-url` | データベースの項目から `postgres://ユーザー:パスワード@ホスト:ポート/名前` の形の接続URLを作って出す。`.env` の `DATABASE_URL` にそのまま使える |
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
-| `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
+| `pm rm 項目` | 最近削除した項目に移す（30日で消える。`--archive` でアーカイブに、`--permanent` で完全に消す） |
+| `pm trash` | 最近削除した項目と、消えるまでの日数を出す（`restore 項目` で戻す、`empty` で全部消す） |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
 | `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |

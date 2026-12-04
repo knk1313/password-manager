@@ -498,6 +498,32 @@ final class AppModelAgentTests: XCTestCase {
         return model
     }
 
+    func testTrashRestoresAndPurgesAfterThirtyDays() async throws {
+        let model = await makeModel()
+        let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        model.moveToTrash(tokens.id)
+        XCTAssertTrue(model.contents.activeItems.isEmpty)
+        model.sidebar = .trash
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Tokens"])
+
+        model.restoreFromTrash(tokens.id)
+        model.sidebar = .all
+        XCTAssertEqual(model.visibleItems.map(\.title), ["Tokens"])
+
+        model.save(Item(category: .secureNote, title: "Dummy Note"))
+        let note = try XCTUnwrap(model.contents.items.first { $0.title == "Dummy Note" })
+        model.moveToTrash(note.id)
+        model.emptyTrash()
+        XCTAssertNil(model.contents.item(id: note.id))
+
+        model.moveToTrash(tokens.id)
+        clock.value = clock.value.addingTimeInterval(31 * 24 * 60 * 60)
+        model.lock()
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertNil(model.contents.item(id: tokens.id))
+    }
+
     let request = AgentRequest(references: ["pm://Tokens/TOKEN", "pm://Tokens/none"], command: "pm run node")
     let peer = AgentPeer(uid: getuid(), pid: getpid())
 

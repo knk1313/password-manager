@@ -92,6 +92,9 @@ struct SidebarView: View {
                     .tag(SidebarSelection.watchtower)
                 Label("アーカイブ", systemImage: "archivebox")
                     .tag(SidebarSelection.archive)
+                Label("最近削除した項目", systemImage: "trash")
+                    .badge(model.contents.deletedItems.count)
+                    .tag(SidebarSelection.trash)
             }
         }
         .listStyle(.sidebar)
@@ -107,6 +110,10 @@ struct ItemListView: View {
         VStack(spacing: 0) {
             if model.sidebar == .watchtower {
                 WatchtowerSummary(report: report)
+                Divider()
+            }
+            if model.sidebar == .trash {
+                TrashSummary()
                 Divider()
             }
             List(selection: $model.selectedItemID) {
@@ -172,12 +179,38 @@ struct ItemContextMenu: View {
             Button("ワンタイムパスワードをコピー") { model.copy(totp.code(at: Date())) }
         }
         Divider()
-        if item.isArchived {
-            Button("アーカイブから戻す") { model.setArchived(item.id, false) }
+        if item.isDeleted {
+            Button("元に戻す") { model.restoreFromTrash(item.id) }
             Button("完全に削除", role: .destructive) { model.deletePermanently(item.id) }
+        } else if item.isArchived {
+            Button("アーカイブから戻す") { model.setArchived(item.id, false) }
+            Button("削除", role: .destructive) { model.moveToTrash(item.id) }
         } else {
             Button(item.favorite ? "お気に入りから外す" : "お気に入りにする") { model.toggleFavorite(item.id) }
             Button("アーカイブに移す") { model.setArchived(item.id, true) }
+            Button("削除", role: .destructive) { model.moveToTrash(item.id) }
+        }
+    }
+}
+
+struct TrashSummary: View {
+    @EnvironmentObject var model: AppModel
+    @State var confirmingEmpty = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("削除した項目は30日たつと完全に消える。自動入力や CLI、.env からは使えない。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("空にする", role: .destructive) { confirmingEmpty = true }
+                .disabled(model.contents.deletedItems.isEmpty)
+        }
+        .padding(12)
+        .confirmationDialog("最近削除した項目（\(model.contents.deletedItems.count)件）を完全に削除しますか？", isPresented: $confirmingEmpty) {
+            Button("完全に削除", role: .destructive) { model.emptyTrash() }
+        } message: {
+            Text("元に戻せません。")
         }
     }
 }

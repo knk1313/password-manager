@@ -78,7 +78,7 @@ public struct SignInWith: Codable, Hashable, Sendable {
     }
 
     func isProviderLogin(_ item: Item) -> Bool {
-        guard item.category == .login, !item.isArchived, item.signInWith == nil, !account.isEmpty,
+        guard item.category == .login, item.isActive, item.signInWith == nil, !account.isEmpty,
               item.username.caseInsensitiveCompare(account) == .orderedSame else { return false }
         return item.urls.contains { url in
             guard let host = URL(string: url)?.host?.lowercased() else { return false }

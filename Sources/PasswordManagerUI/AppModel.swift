@@ -11,6 +11,7 @@ public enum SidebarSelection: Hashable {
     case tag(String)
     case watchtower
     case archive
+    case trash
 }
 
 public enum SettingsKey {
@@ -304,6 +305,10 @@ public final class AppModel: ObservableObject {
         self.session = session
         self.secretKey = key
         contents = session.contents
+        let date = now()
+        if !contents.expiredTrash(at: date).isEmpty {
+            mutate { $0.purgeTrash(at: date) }
+        }
         errorMessage = nil
         needsSecretKey = false
         if twoFactorDirectory == nil { loadCachedTwoFactor() }
@@ -384,6 +389,23 @@ public final class AppModel: ObservableObject {
     public func deletePermanently(_ id: UUID) {
         mutate { try $0.deletePermanently(id) }
         if selectedItemID == id { selectedItemID = nil }
+    }
+
+    public func moveToTrash(_ id: UUID) {
+        let date = now()
+        mutate { try $0.moveToTrash(id, at: date) }
+        if selectedItemID == id { selectedItemID = nil }
+    }
+
+    public func restoreFromTrash(_ id: UUID) {
+        let date = now()
+        mutate { try $0.restoreFromTrash(id, at: date) }
+        if selectedItemID == id { selectedItemID = nil }
+    }
+
+    public func emptyTrash() {
+        mutate { $0.emptyTrash() }
+        if let selectedItemID, contents.item(id: selectedItemID) == nil { self.selectedItemID = nil }
     }
 
     public func changePassword(to newPassword: String, confirmation: String) async -> Bool {
@@ -536,6 +558,7 @@ public final class AppModel: ObservableObject {
         case .category(let category): base = contents.activeItems.filter { $0.category == category }
         case .tag(let tag): base = contents.activeItems.filter { $0.tags.contains(tag) }
         case .archive: base = contents.archivedItems
+        case .trash: base = contents.deletedItems
         case .watchtower:
             let report = watchtower
             base = contents.activeItems.filter { !report.issues(for: $0.id).isEmpty }
@@ -777,7 +800,7 @@ public final class AppModel: ObservableObject {
         }
         if request.kind == .fillForm,
            let card = request.itemID.flatMap(UUID.init(uuidString:)).flatMap({ contents.item(id: $0) }),
-           card.category == .creditCard {
+           card.isActive, card.category == .creditCard {
             do {
                 try await biometrics.authorize(reason: "Chrome にカード「\(card.title.prefix(40))」を入力する")
             } catch {

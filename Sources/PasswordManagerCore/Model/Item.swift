@@ -93,6 +93,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var attachments: [Attachment]
     public var signInWith: SignInWith?
     public var passkey: Passkey?
+    public var deletedAt: Date?
 
     public static let maxHistory = 20
 
@@ -116,7 +117,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         expiresAt: Date? = nil,
         attachments: [Attachment] = [],
         signInWith: SignInWith? = nil,
-        passkey: Passkey? = nil
+        passkey: Passkey? = nil,
+        deletedAt: Date? = nil
     ) {
         self.id = id
         self.category = category
@@ -138,6 +140,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.attachments = attachments
         self.signInWith = signInWith
         self.passkey = passkey
+        self.deletedAt = deletedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -162,9 +165,16 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         signInWith = try container.decodeIfPresent(SignInWith.self, forKey: .signInWith)
         passkey = try container.decodeIfPresent(Passkey.self, forKey: .passkey)
+        deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 
     public var isArchived: Bool { archivedAt != nil }
+    public var isDeleted: Bool { deletedAt != nil }
+    public var isActive: Bool { archivedAt == nil && deletedAt == nil }
+
+    public var purgeDate: Date? {
+        deletedAt.map { $0.addingTimeInterval(VaultContents.trashRetention) }
+    }
 
     public var primaryURL: URL? {
         urls.lazy.compactMap { URL(string: $0) }.first
@@ -256,8 +266,13 @@ public struct VaultContents: Codable, Equatable, Sendable {
         envMounts = try container.decodeIfPresent([EnvMount].self, forKey: .envMounts) ?? []
     }
 
-    public var activeItems: [Item] { items.filter { !$0.isArchived } }
-    public var archivedItems: [Item] { items.filter { $0.isArchived } }
+    public static let trashRetention: TimeInterval = 30 * 24 * 60 * 60
+
+    public var activeItems: [Item] { items.filter(\.isActive) }
+    public var archivedItems: [Item] { items.filter { $0.isArchived && !$0.isDeleted } }
+    public var deletedItems: [Item] {
+        items.filter(\.isDeleted).sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+    }
 
     public var allTags: [String] {
         Array(Set(activeItems.flatMap(\.tags))).sorted()
@@ -336,6 +351,57 @@ public struct VaultContents: Codable, Equatable, Sendable {
             throw VaultError.itemNotFound(id.uuidString)
         }
         items.remove(at: index)
+    }
+
+    public mutating func moveToTrash(_ id: UUID, at date: Date = Date()) throws {
+        guard let index = items.firstIndex(where: { $0.id == id }) else {
+            throw VaultError.itemNotFound(id.uuidString)
+        }
+        guard !items[index].isDeleted else { return }
+        items[index].deletedAt = date
+        items[index].favorite = false
+        purgeTrash(at: date)
+    }
+
+    public mutating func restoreFromTrash(_ id: UUID, at date: Date = Date()) throws {
+        guard let index = items.firstIndex(where: { $0.id == id && $0.isDeleted }) else {
+            throw VaultError.itemNotFound(id.uuidString)
+        }
+        items[index].deletedAt = nil
+        items[index].updatedAt = date
+    }
+
+    @discardableResult
+    public mutating func emptyTrash() -> Int {
+        let before = items.count
+        items.removeAll(where: \.isDeleted)
+        return before - items.count
+    }
+
+    public func expiredTrash(at date: Date) -> [Item] {
+        items.filter { item in item.purgeDate.map { $0 <= date } ?? false }
+    }
+
+    @discardableResult
+    public mutating func purgeTrash(at date: Date) -> Int {
+        let expired = Set(expiredTrash(at: date).map(\.id))
+        items.removeAll { expired.contains($0.id) }
+        return expired.count
+    }
+
+    public func findInTrash(_ reference: String) throws -> Item {
+        let trashed = deletedItems
+        if let uuid = UUID(uuidString: reference), let item = trashed.first(where: { $0.id == uuid }) {
+            return item
+        }
+        let matches = trashed.filter { $0.title.caseInsensitiveCompare(reference) == .orderedSame }
+        if matches.count > 1 {
+            throw VaultError.ambiguousItem(reference, matches.map(\.id.uuidString))
+        }
+        guard let item = matches.first else {
+            throw VaultError.itemNotFound(reference)
+        }
+        return item
     }
 
     public func find(_ reference: String) throws -> Item {
