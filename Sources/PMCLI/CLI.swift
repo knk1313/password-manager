@@ -165,8 +165,8 @@ public struct CLI {
       pm link 項目 [つなぐ項目]                 関連する項目を出す / 2つの項目をつなぐ（サーバーと SSH キーなど）
       pm unlink 項目 つないだ項目               つながりを外す
       pm duplicate 項目 [--title T]            項目を同じフォルダに複製する（既定のタイトルは「項目 のコピー」。パスキーと履歴は写さない）
-      pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]
-                                             フォルダを作る・変える・消す（autofill off で Chrome に出さない）
+      pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | agents 名前 on|off | rm 名前]
+                                             フォルダを作る・変える・消す（autofill off で Chrome に、agents off で AI エージェントに出さない）
       pm trash [restore 項目 | empty]          最近削除した項目を出す / 元に戻す / 全部完全に消す
       pm history 項目 [--field F] [--reveal]   上書きしたパスワード・トークンなどの前の値を出す（--reveal で値も出す）
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
@@ -352,13 +352,29 @@ public struct CLI {
         throw CodingAgentRefusal(agent: agent, what: what)
     }
 
+    func sendToApp(_ agent: AgentConnecting, _ request: AgentRequest) throws -> AgentResponse? {
+        var tagged = request
+        tagged.agent = codingAgent
+        return try agent.send(tagged)
+    }
+
+    func agentView(_ contents: VaultContents, references: [SecretReference] = []) throws -> VaultContents {
+        guard let agent = codingAgent else { return contents }
+        var request = AgentRequest(references: references.map(\.description), command: "")
+        request.agent = agent
+        if let refusal = contents.agentRefusal(for: request) {
+            throw AgentDenied(message: refusal.message)
+        }
+        return contents.forAgents()
+    }
+
     func requestLabel(_ command: String) -> String {
         codingAgent.map { "\($0) から \(command)" } ?? command
     }
 
     func resolve(_ references: [SecretReference], command: String) throws -> [Result<String, Error>] {
         if let agent = env.agent,
-           let response = try? agent.send(AgentRequest(references: references.map(\.description), command: requestLabel(command))) {
+           let response = try? sendToApp(agent, AgentRequest(references: references.map(\.description), command: requestLabel(command))) {
             switch response.status {
             case .ok:
                 if let values = response.values, values.count == references.count {
@@ -379,14 +395,15 @@ public struct CLI {
         }
         let (session, _) = try unlock()
         let now = env.now()
+        let contents = try agentView(session.contents, references: references)
         return references.map { reference -> Result<String, Error> in
-            Result { try reference.resolve(in: session.contents, at: now) }
+            Result { try reference.resolve(in: contents, at: now) }
         }
     }
 
     func metadataContents(command: String) throws -> VaultContents {
         if let agent = env.agent,
-           let response = try? agent.send(AgentRequest(kind: .metadata, command: requestLabel(command))) {
+           let response = try? sendToApp(agent, AgentRequest(kind: .metadata, command: requestLabel(command))) {
             switch response.status {
             case .ok:
                 if let contents = response.contents { return contents }
@@ -398,7 +415,7 @@ public struct CLI {
                 env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
             }
         }
-        return try unlock().0.contents.withoutSecrets()
+        return try agentView(unlock().0.contents).withoutSecrets()
     }
 
     func resolveOne(_ reference: SecretReference, command: String) throws -> String {
@@ -788,6 +805,7 @@ public struct CLI {
             return
         }
         let (session, _) = try unlock()
+        _ = try agentView(session.contents, references: [SecretReference(item: title, field: field)])
         var stored: StoredField?
         try session.modify { contents in
             stored = try contents.store(value, item: title, field: field, section: section, create: parsed.has("create"), at: env.now())
@@ -797,7 +815,7 @@ public struct CLI {
 
     func storeThroughApp(_ value: String, reference: SecretReference, create: Bool, command: String) throws -> Bool {
         guard let agent = env.agent,
-              let response = try? agent.send(AgentRequest(
+              let response = try? sendToApp(agent, AgentRequest(
                 kind: .store, command: requestLabel(command), references: [reference.description], value: value, create: create
               )) else { return false }
         switch response.status {
@@ -826,7 +844,7 @@ public struct CLI {
         guard let agent = env.agent else {
             throw UsageError(message: "Password Manager アプリにつながらない。アプリを開き、設定で pm コマンドから使うのを入れる")
         }
-        guard let response = try? agent.send(AgentRequest(
+        guard let response = try? sendToApp(agent, AgentRequest(
             kind: .ask, command: requestLabel(command), name: note.map { String($0.prefix(200)) }, references: [reference.description]
         )) else {
             throw UsageError(message: "Password Manager アプリにつながらない。アプリを開き、設定で pm コマンドから使うのを入れる")
@@ -1065,7 +1083,7 @@ public struct CLI {
 
     func fetchFile(item reference: String, name: String?) throws -> AgentFile {
         if let agent = env.agent,
-           let response = try? agent.send(AgentRequest(kind: .file, command: "pm file", itemID: reference, name: name)) {
+           let response = try? sendToApp(agent, AgentRequest(kind: .file, command: "pm file", itemID: reference, name: name)) {
             switch response.status {
             case .ok:
                 if let file = response.file { return file }
@@ -1126,7 +1144,8 @@ public struct CLI {
     }
 
     func cmdFolder(_ args: [String]) throws {
-        let usage = UsageError(message: "pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | rm 名前]")
+        let usage = UsageError(message: "pm folder [ls | create 名前 [--no-autofill] | rename 名前 新しい名前 | autofill 名前 on|off | agents 名前 on|off | rm 名前]")
+        if args.first == "agents" { try refuseForCodingAgent("フォルダをエージェントに見せる設定") }
         let (session, _) = try unlock()
         func existing(_ name: String) throws -> UUID {
             guard let id = try session.contents.resolveFolder(name) else { throw FolderError.personal }
@@ -1136,9 +1155,10 @@ public struct CLI {
         case nil, "ls":
             guard args.count <= 1 else { throw usage }
             let contents = session.contents
-            env.writeOut("\(Folder.personalName)\t\(contents.items(inFolder: nil).count)\tautofill\n")
+            env.writeOut("\(Folder.personalName)\t\(contents.items(inFolder: nil).count)\tautofill\tagents\n")
             for folder in contents.sortedFolders {
-                env.writeOut("\(folder.name)\t\(contents.items(inFolder: folder.id).count)\t\(folder.autofill ? "autofill" : "no-autofill")\n")
+                let flags = [folder.autofill ? "autofill" : "no-autofill", folder.agents ? "agents" : "no-agents"]
+                env.writeOut("\(folder.name)\t\(contents.items(inFolder: folder.id).count)\t\(flags.joined(separator: "\t"))\n")
             }
         case "create":
             let parsed = try parseArguments(Array(args.dropFirst()), flags: ["no-autofill"])
@@ -1157,6 +1177,11 @@ public struct CLI {
             let id = try existing(args[1])
             try session.modify { try $0.setFolderAutofill(id, args[2] == "on") }
             env.writeErr(args[2] == "on" ? "「\(args[1])」の項目を Chrome に出す\n" : "「\(args[1])」の項目を Chrome に出さない\n")
+        case "agents":
+            guard args.count == 3, ["on", "off"].contains(args[2]) else { throw usage }
+            let id = try existing(args[1])
+            try session.modify { try $0.setFolderAgents(id, args[2] == "on") }
+            env.writeErr(args[2] == "on" ? "「\(args[1])」の項目を AI エージェントに使わせる\n" : "「\(args[1])」の項目を AI エージェントに使わせない\n")
         case "rm":
             guard args.count == 2 else { throw usage }
             let id = try existing(args[1])

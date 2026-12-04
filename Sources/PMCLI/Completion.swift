@@ -67,7 +67,7 @@ enum Completion {
     ]
 
     static let subcommands: [String: [String]] = [
-        "folder": ["ls", "create", "rename", "autofill", "rm"],
+        "folder": ["ls", "create", "rename", "autofill", "agents", "rm"],
         "trash": ["restore", "empty"],
         "history": ["restore"],
         "versions": ["restore"],

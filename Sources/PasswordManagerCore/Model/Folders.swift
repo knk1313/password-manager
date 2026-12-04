@@ -7,13 +7,24 @@ public struct Folder: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var autofill: Bool
+    public var agents: Bool
     public var createdAt: Date
 
-    public init(id: UUID = UUID(), name: String, autofill: Bool = true, createdAt: Date = Date()) {
+    public init(id: UUID = UUID(), name: String, autofill: Bool = true, agents: Bool = true, createdAt: Date = Date()) {
         self.id = id
         self.name = name
         self.autofill = autofill
+        self.agents = agents
         self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        autofill = try container.decodeIfPresent(Bool.self, forKey: .autofill) ?? true
+        agents = try container.decodeIfPresent(Bool.self, forKey: .agents) ?? true
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 }
 
@@ -67,6 +78,28 @@ extension VaultContents {
 
     public var browserItems: [Item] { activeItems.filter(isInBrowser) }
 
+    public func isForAgents(_ item: Item) -> Bool {
+        folder(id: item.folderID)?.agents ?? true
+    }
+
+    public func forAgents() -> VaultContents {
+        var copy = self
+        copy.items = items.filter(isForAgents)
+        return copy
+    }
+
+    public func agentRefusal(for request: AgentRequest) -> AgentResponse? {
+        guard request.agent != nil else { return nil }
+        var hidden: [Item] = request.references
+            .compactMap { try? SecretReference(parsing: $0) }
+            .compactMap { try? find($0.item) }
+        if let id = request.itemID.flatMap(UUID.init(uuidString:)), let item = item(id: id) {
+            hidden.append(item)
+        }
+        guard let item = hidden.first(where: { !isForAgents($0) }) else { return nil }
+        return AgentResponse(status: .denied, message: "「\(item.title)」はエージェントに使わせないフォルダ「\(folderName(of: item))」にある")
+    }
+
     public func items(inFolder id: UUID?) -> [Item] {
         activeItems.filter { normalizedFolderID($0.folderID) == id }
     }
@@ -105,6 +138,11 @@ extension VaultContents {
     public mutating func setFolderAutofill(_ id: UUID, _ autofill: Bool) throws {
         guard let index = folders.firstIndex(where: { $0.id == id }) else { throw FolderError.notFound(id.uuidString) }
         folders[index].autofill = autofill
+    }
+
+    public mutating func setFolderAgents(_ id: UUID, _ agents: Bool) throws {
+        guard let index = folders.firstIndex(where: { $0.id == id }) else { throw FolderError.notFound(id.uuidString) }
+        folders[index].agents = agents
     }
 
     public mutating func deleteFolder(_ id: UUID, at date: Date = Date()) throws {

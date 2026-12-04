@@ -95,4 +95,33 @@ final class FolderTests: XCTestCase {
         CSVImporter.merge([Item(category: .secureNote, title: "Dummy Moved", folderID: work.id)], into: &other)
         XCTAssertNil(other.items.first?.folderID)
     }
+
+    func testFoldersCanBeHiddenFromAgents() throws {
+        var contents = VaultContents()
+        let closed = try contents.createFolder(named: "Private")
+        try contents.setFolderAgents(closed.id, false)
+        contents.add(Item(category: .login, title: "Dummy Bank", password: "dummy-bank-pass", folderID: closed.id))
+        contents.add(Item(category: .apiCredential, title: "Dummy API", customFields: [CustomField(label: "TOKEN", value: "dummy-api-token")]))
+
+        var listing = AgentRequest(kind: .metadata, command: "Claude Code から pm mcp list_items")
+        XCTAssertEqual(AgentResponse.answering(listing, in: contents).contents?.items.count, 2)
+        listing.agent = "Claude Code"
+        XCTAssertEqual(AgentResponse.answering(listing, in: contents).contents?.items.map(\.title), ["Dummy API"])
+
+        var resolve = AgentRequest(references: ["pm://Dummy%20Bank/password", "pm://Dummy%20API/TOKEN"], command: "pm run")
+        XCTAssertEqual(AgentResponse.answering(resolve, in: contents).values, ["dummy-bank-pass", "dummy-api-token"])
+        resolve.agent = "Claude Code"
+        let refused = AgentResponse.answering(resolve, in: contents)
+        XCTAssertEqual(refused.status, .denied)
+        XCTAssertEqual(refused.message, "「Dummy Bank」はエージェントに使わせないフォルダ「Private」にある")
+        XCTAssertNil(refused.values)
+
+        resolve.references = ["pm://Dummy%20API/TOKEN"]
+        XCTAssertEqual(AgentResponse.answering(resolve, in: contents).values, ["dummy-api-token"])
+
+        let old = Data(#"{"id":"\#(closed.id.uuidString)","name":"Old","autofill":false,"createdAt":0}"#.utf8)
+        let decoded = try JSONDecoder().decode(Folder.self, from: old)
+        XCTAssertTrue(decoded.agents)
+        XCTAssertFalse(decoded.autofill)
+    }
 }

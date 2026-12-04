@@ -690,6 +690,10 @@ public final class AppModel: ObservableObject {
         mutate { try $0.setFolderAutofill(id, autofill) }
     }
 
+    public func setFolderAgents(_ id: UUID, _ agents: Bool) {
+        mutate { try $0.setFolderAgents(id, agents) }
+    }
+
     public func deleteFolder(_ id: UUID) {
         mutate { try $0.deleteFolder(id, at: now()) }
         if sidebar == .folder(id) { sidebar = .all }
@@ -1235,6 +1239,7 @@ public final class AppModel: ObservableObject {
         guard phase == .unlocked else { return AgentResponse(status: .locked) }
         let date = now()
         agentGrants[terminal.key]?.lastUsed = date
+        if let refusal = contents.agentRefusal(for: request) { return refusal }
         if request.kind == .save {
             return saveFromAgent(request, at: date)
         }

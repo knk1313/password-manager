@@ -244,10 +244,10 @@ struct FolderSection: View {
                     .badge(model.contents.items(inFolder: nil).count)
                     .tag(SidebarSelection.folder(nil))
                 ForEach(model.contents.sortedFolders) { folder in
-                    Label(folder.name, systemImage: folder.autofill ? "folder" : "folder.badge.minus")
+                    Label(folder.name, systemImage: folder.autofill && folder.agents ? "folder" : "folder.badge.minus")
                         .badge(model.contents.items(inFolder: folder.id).count)
                         .tag(SidebarSelection.folder(folder.id))
-                        .help(folder.autofill ? folder.name : "\(folder.name)（Chrome には出さない）")
+                        .help(FolderHelp.text(folder))
                         .contextMenu {
                             Button("名前を変える…") {
                                 name = folder.name
@@ -256,6 +256,10 @@ struct FolderSection: View {
                             Toggle("Chrome の自動入力に出す", isOn: Binding(
                                 get: { folder.autofill },
                                 set: { model.setFolderAutofill(folder.id, $0) }
+                            ))
+                            Toggle("AI エージェントに使わせる", isOn: Binding(
+                                get: { folder.agents },
+                                set: { model.setFolderAgents(folder.id, $0) }
                             ))
                             Divider()
                             Button("フォルダを削除", role: .destructive) { model.deleteFolder(folder.id) }
@@ -443,5 +447,12 @@ struct WatchtowerSummary: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+enum FolderHelp {
+    static func text(_ folder: Folder) -> String {
+        let hidden = [folder.autofill ? nil : "Chrome", folder.agents ? nil : "AI エージェント"].compactMap { $0 }
+        return hidden.isEmpty ? folder.name : "\(folder.name)（\(hidden.joined(separator: "・"))には出さない）"
     }
 }

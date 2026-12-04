@@ -15,7 +15,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm read pm://DB/connection-url` | データベースの項目から `postgres://ユーザー:パスワード@ホスト:ポート/名前` の形の接続URLを作って出す。`.env` の `DATABASE_URL` にそのまま使える |
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から）。`--section S` でセクションに |
 | `pm rm 項目` | 最近削除した項目に移す（30日で消える。`--archive` でアーカイブに、`--permanent` で完全に消す） |
-| `pm folder` | フォルダの一覧を出す。`create 名前 [--no-autofill]`・`rename 名前 新しい名前`・`autofill 名前 on\|off`・`rm 名前` で作る・変える・消す |
+| `pm folder` | フォルダの一覧を出す。`create 名前 [--no-autofill]`・`rename 名前 新しい名前`・`autofill 名前 on\|off`・`agents 名前 on\|off`・`rm 名前` で作る・変える・消す |
 | `pm mv 項目 フォルダ` | 項目を別のフォルダに移す。`pm add --folder F` で最初から入れ、`pm ls --folder F` で絞る |
 | `pm read pm://フォルダ/項目/フィールド` | フォルダ名を前に付けて項目を指す。同じ名前の項目が別のフォルダにあるときに使う |
 | `pm trash` | 最近削除した項目と、消えるまでの日数を出す（`restore 項目` で戻す、`empty` で全部消す） |
@@ -36,8 +36,8 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm vault` | 保管庫の場所を出す。`pm vault move フォルダ` で iCloud Drive などに移し、別の Mac では `pm vault use ファイル` で指す。[sync.md](sync.md) |
-| `pm watchtower [--score]` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。`--score` は 1000点満点のスコアを `点\t評価\t数えた件数` で出す。2段階認証と漏えいは、アプリで取った一覧を使う |
-| `pm watchtower ignore 項目 問題...` | その項目のその警告を出さない（直せない PIN の弱さなど）。問題は `weak`・`reused`・`http`・`compromised`・`breached-site`・`2fa`・`expired`・`expiring`。`unignore 項目 [問題...]` で戻し、`pm watchtower --ignored` で一覧を出す |
+| `pm watchtower [--score]` | 弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を `タイトル\t問題\tid` で出す。`--score` は 1000点満点のスコアを `点\t評価\t数えた件数` で出す。2段階認証と漏えいはアプリで取った一覧を使う |
+| `pm watchtower ignore 項目 問題...` | その項目のその警告を出さない（直せない PIN など）。問題は `weak`・`reused`・`http`・`compromised`・`breached-site`・`2fa`・`expired`・`expiring`。`unignore 項目 [問題...]` で戻し、`pm watchtower --ignored` で一覧を出す |
 | `pm autofill 項目 [anywhere\|host\|never]` | Chrome で入力する範囲を出す・変える。`host` はそのホストだけ（サブドメインに出さない）、`never` は一覧にも出さない |
 | `pm gen --rules "決まり" [--length N]` | サイトの決まり（Apple の `passwordrules` の書き方）に合うパスワードを作る。`required`・`allowed`・`minlength`・`maxlength`・`max-consecutive` を読む |
 | `pm gen ... --remember [--site URL]` | 作ったパスワードを出し、保管庫の履歴にも残す（30日・50件まで） |
@@ -55,7 +55,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 
 ## 検索の書き方
 
-`pm ls` とアプリの検索欄で使える。語は全部に合うものが残り、`"..."` は一続き、頭の `-` は否定。`tag:work`（`work/` の下も含む）、`type:api`（種類名・表示名・`note` などの略）、`site:github.com`、`is:favorite`、`has:otp|file|passkey|url|expiry` が使える。知らない書き方は文字として探す。
+`pm ls` とアプリの検索欄で使える。語は全部に合うものが残る。`"..."` は一続き、`-` は否定。`tag:work`（`work/` の下も含む）、`type:api`（種類名・表示名・`note` などの略）、`site:github.com`、`is:favorite`、`has:otp|file|passkey|url|expiry` が使える。知らない書き方は文字で探す。
 
 ## シェルの補完
 
