@@ -411,7 +411,8 @@ public struct CLI {
         }
         if parsed.has("favorite") { items = items.filter(\.favorite) }
         let query = parsed.positionals.first ?? ""
-        let listed = items.filter { $0.matches(query) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        let search = SearchQuery(query)
+        let listed = items.filter(search.matches).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         if parsed.has("json") {
             let formatter = ISO8601DateFormatter()
             let rows: [ListedItem] = listed.map { item in

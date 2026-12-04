@@ -51,6 +51,10 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm plugin list` / `pm plugin clear 名前` | シェルプラグインの一覧を出す / 外す。[plugins.md](plugins.md) |
 | `pm completion zsh\|bash\|fish` | シェルの補完を出す。コマンド・サブコマンド・オプションを補い、項目名は補わない（保管庫を開かない） |
 
+## 検索の書き方
+
+`pm ls` とアプリの検索欄で使える。語はすべてに合うものだけ残り、`"..."` は一続き、頭の `-` は否定。`tag:work`（`work/` の下も含む）、`type:api`（種類名・表示名・`note` `ssh` `card` などの略）、`site:github.com`、`is:favorite`、`has:otp|file|passkey|url|expiry` が使える。知らない書き方はただの文字として探す。
+
 ## シェルの補完
 
 zsh は `~/.zshrc` の `compinit` のあとに `eval "$(pm completion zsh)"`、bash は `~/.bashrc` に `eval "$(pm completion bash)"` を足す。fish は `pm completion fish > ~/.config/fish/completions/pm.fish` で入れる。

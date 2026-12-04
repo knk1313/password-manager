@@ -927,11 +927,13 @@ public final class AppModel: ObservableObject {
             let report = watchtower
             base = contents.activeItems.filter { !report.issues(for: $0.id).isEmpty }
         }
-        return usage.sorted(base.filter { $0.matches(searchText) }, by: itemSort)
+        let search = SearchQuery(searchText)
+        return usage.sorted(base.filter(search.matches), by: itemSort)
     }
 
     public func quickAccessItems(query: String, app bundleID: String? = nil) -> [Item] {
-        usage.quickAccess(contents.activeItems.filter { $0.matches(query) }, query: query, app: bundleID)
+        let search = SearchQuery(query)
+        return usage.quickAccess(contents.activeItems.filter(search.matches), query: query, app: bundleID)
     }
 
     public func rememberedItem(forApp bundleID: String?) -> UUID? {
