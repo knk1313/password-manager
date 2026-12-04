@@ -11,7 +11,7 @@ Claude Code や Codex などの AI エージェントに、トークンの値を
 | `pm get`、`pm read`、`pm get --json --reveal` | `pm run --env-file .env -- コマンド` |
 | `pm inject` | `pm run` で環境変数として渡す |
 | `pm file`、`pm share`、`pm export` | 本人がふつうのターミナルで行う |
-| `pm history --reveal`、`pm gen history --reveal` | 本人がふつうのターミナルで行う |
+| `pm history --reveal`、`pm gen history`（値を出すもの） | 本人がふつうのターミナルで行う |
 | `pm secret-key`、`pm emergency-kit` | 本人がふつうのターミナルで行う |
 | `pm env mount` | `pm run --env-file .env -- コマンド` |
 
@@ -112,7 +112,7 @@ pm activity --clear              # エージェントモードでは断る
 
 ## エージェントへの指示の例
 
-プロジェクトで次を打つと、`pm` の使い方のルールを `AGENTS.md`（なければ `CLAUDE.md`）に書く。もう書いてあれば最新にする。
+プロジェクトで次を打つと、`pm` の使い方のルールを `AGENTS.md`（なければ `CLAUDE.md`、どちらもなければ新しく作る `AGENTS.md`）に書く。もう書いてあれば最新にする。
 
 ```sh
 pm agent-rules --write
