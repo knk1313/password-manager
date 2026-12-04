@@ -50,6 +50,7 @@ public struct CLIEnvironment {
     public var readFile: (String) throws -> String
     public var readData: (String) throws -> Data
     public var writeNewFile: (String, Data, Bool) throws -> Void
+    public var writeTextFile: (String, String) throws -> Void = { try $1.write(toFile: $0, atomically: true, encoding: .utf8) }
     public var writeOutData: (Data) -> Void
     public var agent: AgentConnecting?
     public var nativePort: NativeMessagePort?
@@ -150,6 +151,7 @@ public struct CLI {
       pm get 項目 --json [--reveal]           項目をフィールドと参照つきの JSON で出す（値は --reveal のときだけ）
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm ref 項目 [フィールド]                  .env や pm run に書く参照（pm://項目/フィールド）を出す。値は出さない
+      pm agent-rules [--write [ファイル]]       AI エージェント向けの pm の使い方のルールを出す（--write で AGENTS.md か CLAUDE.md に書く）
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
                                              C は login・password・api・note・ssh・document・card・identity・db・server・wifi・bank・license・membership・id（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
@@ -247,6 +249,7 @@ public struct CLI {
             case "get": try cmdGet(rest)
             case "read": try cmdRead(rest)
             case "ref": try cmdRef(rest)
+            case "agent-rules": try cmdAgentRules(rest)
             case "add": try cmdAdd(rest)
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
@@ -627,6 +630,31 @@ public struct CLI {
         guard !fields.isEmpty else { throw UsageError(message: "\(item.title) には参照できるフィールドがない") }
         for field in fields {
             env.writeOut("\(field.label)\t\(contents.reference(for: item, field: field.field))\n")
+        }
+    }
+
+    func cmdAgentRules(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["write"])
+        let usage = UsageError(message: "pm agent-rules [--write [ファイル]]")
+        guard parsed.positionals.count <= (parsed.has("write") ? 1 : 0) else { throw usage }
+        guard parsed.has("write") else {
+            env.writeOut(AgentRules.section)
+            return
+        }
+        let path = parsed.positionals.first
+            ?? AgentRules.candidates.first { (try? env.readFile($0)) != nil }
+            ?? AgentRules.candidates[0]
+        let existing = try? env.readFile(path)
+        let (text, change) = AgentRules.merged(into: existing)
+        guard change != .unchanged else {
+            env.writeErr("\(path) の pm のルールはもう最新\n")
+            return
+        }
+        try env.writeTextFile(path, text)
+        switch change {
+        case .created: env.writeErr("\(path) を作って pm のルールを書いた\n")
+        case .added: env.writeErr("\(path) の最後に pm のルールを足した\n")
+        case .updated, .unchanged: env.writeErr("\(path) の pm のルールを最新にした\n")
         }
     }
 

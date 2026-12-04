@@ -110,7 +110,7 @@ final class Harness {
         out = ""
         err = ""
         outData = Data()
-        let environment = CLIEnvironment(
+        var environment = CLIEnvironment(
             readStdin: { Data(self.stdin.utf8) },
             writeOut: { self.out += $0 },
             writeErr: { self.err += $0 },
@@ -143,6 +143,7 @@ final class Harness {
             readLine: { self.stdinLines.isEmpty ? nil : self.stdinLines.removeFirst() },
             version: "test"
         )
+        environment.writeTextFile = { path, text in self.files[path] = text }
         return CLI(environment: environment).run(args)
     }
 }
@@ -154,6 +155,34 @@ final class CLITests: XCTestCase {
         let h = try Harness()
         XCTAssertEqual(h.run("init", answers: [pw, pw]), 0, h.err)
         return h
+    }
+
+    func testAgentRulesAreWrittenOnceIntoTheProjectInstructions() throws {
+        let h = try Harness()
+        XCTAssertEqual(h.run("agent-rules"), 0, h.err)
+        XCTAssertTrue(h.out.hasPrefix(AgentRules.heading + "\n"))
+        XCTAssertTrue(h.out.contains("pm run --env-file .env"))
+        XCTAssertTrue(h.files.isEmpty)
+        XCTAssertEqual(h.run("agent-rules", "AGENTS.md"), 2)
+
+        XCTAssertEqual(h.run("agent-rules", "--write"), 0, h.err)
+        XCTAssertEqual(h.files["AGENTS.md"], AgentRules.section)
+        XCTAssertTrue(h.err.contains("作って"))
+        XCTAssertEqual(h.run("agent-rules", "--write"), 0, h.err)
+        XCTAssertTrue(h.err.contains("もう最新"))
+
+        h.files = ["CLAUDE.md": "# dummy project\n\n## Build\n\n- make\n"]
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("agent-rules", "--write"), 0, h.err)
+        XCTAssertNil(h.files["AGENTS.md"])
+        let added = try XCTUnwrap(h.files["CLAUDE.md"])
+        XCTAssertEqual(added, "# dummy project\n\n## Build\n\n- make\n\n" + AgentRules.section)
+
+        h.files["CLAUDE.md"] = "# dummy project\n\n\(AgentRules.heading)\n\n- dummy old rule\n\n## Test\n\n- make test\n"
+        XCTAssertEqual(h.run("agent-rules", "--write", "CLAUDE.md"), 0, h.err)
+        XCTAssertTrue(h.err.contains("最新にした"))
+        XCTAssertEqual(h.files["CLAUDE.md"], "# dummy project\n\n" + AgentRules.section + "\n## Test\n\n- make test\n")
+        XCTAssertEqual(AgentRules.merged(into: h.files["CLAUDE.md"]).change, .unchanged)
     }
 
     func testBackupListAndRestore() throws {
