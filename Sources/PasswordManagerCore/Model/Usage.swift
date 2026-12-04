@@ -18,13 +18,40 @@ public enum ItemSort: String, CaseIterable, Sendable {
 
 public struct UsageLog: Codable, Equatable, Sendable {
     public static let maxEntries = 500
+    public static let maxApps = 200
 
     public var vaultID: String?
     public var lastUsed: [UUID: Date]
+    public var apps: [String: UUID]
 
-    public init(vaultID: String? = nil, lastUsed: [UUID: Date] = [:]) {
+    public init(vaultID: String? = nil, lastUsed: [UUID: Date] = [:], apps: [String: UUID] = [:]) {
         self.vaultID = vaultID
         self.lastUsed = lastUsed
+        self.apps = apps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        vaultID = try container.decodeIfPresent(String.self, forKey: .vaultID)
+        lastUsed = try container.decode([UUID: Date].self, forKey: .lastUsed)
+        apps = try container.decodeIfPresent([String: UUID].self, forKey: .apps) ?? [:]
+    }
+
+    public mutating func recordApp(_ bundleID: String, item id: UUID, at date: Date) {
+        guard !bundleID.isEmpty else { return }
+        record(id, at: date)
+        apps[bundleID] = id
+        guard apps.count > UsageLog.maxApps else { return }
+        let keep = apps.sorted { (lastUsed[$0.value] ?? .distantPast) > (lastUsed[$1.value] ?? .distantPast) }.prefix(UsageLog.maxApps)
+        apps = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+    }
+
+    public func rememberedItem(forApp bundleID: String?) -> UUID? {
+        bundleID.flatMap { apps[$0] }
+    }
+
+    public mutating func forgetApp(_ bundleID: String) {
+        apps.removeValue(forKey: bundleID)
     }
 
     public mutating func record(_ id: UUID, at date: Date) {
@@ -36,6 +63,7 @@ public struct UsageLog: Codable, Equatable, Sendable {
 
     public mutating func keepOnly(_ ids: Set<UUID>) {
         lastUsed = lastUsed.filter { ids.contains($0.key) }
+        apps = apps.filter { ids.contains($0.value) }
     }
 
     public func sorted(_ items: [Item], by order: ItemSort) -> [Item] {
@@ -56,8 +84,10 @@ public struct UsageLog: Codable, Equatable, Sendable {
         }
     }
 
-    public func quickAccess(_ items: [Item], query: String) -> [Item] {
-        items.sorted { a, b in
+    public func quickAccess(_ items: [Item], query: String, app bundleID: String? = nil) -> [Item] {
+        let remembered = rememberedItem(forApp: bundleID)
+        return items.sorted { a, b in
+            if let remembered, (a.id == remembered) != (b.id == remembered) { return a.id == remembered }
             if query.isEmpty {
                 let left = lastUsed[a.id] ?? .distantPast
                 let right = lastUsed[b.id] ?? .distantPast

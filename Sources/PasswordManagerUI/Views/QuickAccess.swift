@@ -34,6 +34,7 @@ final class QuickAccessController {
             rootView: QuickAccessView(
                 close: { [weak self] in self?.close() },
                 targetName: target?.localizedName,
+                targetApp: target?.bundleIdentifier,
                 fill: { [weak self] item in
                     guard let self else { return "入力できませんでした" }
                     return self.fill(item)
@@ -61,7 +62,7 @@ final class QuickAccessController {
             AutoType.askForTrust()
             return "システム設定の「アクセシビリティ」で Password Manager を許可してから、もう一度押してください"
         }
-        model.markUsed(item.id)
+        model.markUsed(item.id, app: target.bundleIdentifier)
         close()
         NSApp.hide(nil)
         _ = target.activate()
@@ -97,13 +98,16 @@ struct QuickAccessView: View {
     @EnvironmentObject var model: AppModel
     let close: () -> Void
     var targetName: String? = nil
+    var targetApp: String? = nil
     var fill: (Item) -> String? = { _ in nil }
     @State var query = ""
     @State var selection = 0
     @State var copiedMessage: String?
     @FocusState var searchFocused: Bool
 
-    var results: [Item] { Array(model.quickAccessItems(query: query).prefix(50)) }
+    var results: [Item] { Array(model.quickAccessItems(query: query, app: targetApp).prefix(50)) }
+
+    var rememberedID: UUID? { model.rememberedItem(forApp: targetApp) }
 
     var body: some View {
         Group {
@@ -146,8 +150,13 @@ struct QuickAccessView: View {
             } else {
                 ScrollViewReader { proxy in
                     List(Array(results.enumerated()), id: \.element.id) { index, item in
-                        QuickAccessRow(item: item, selected: index == selection)
+                        QuickAccessRow(item: item, selected: index == selection, rememberedFor: item.id == rememberedID ? targetName : nil)
                             .id(index)
+                            .contextMenu {
+                                if item.id == rememberedID, let targetApp {
+                                    Button("\(targetName ?? "このアプリ") で先に出すのをやめる") { model.forgetApp(targetApp) }
+                                }
+                            }
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 selection = index
@@ -263,6 +272,7 @@ struct QuickAccessView: View {
 struct QuickAccessRow: View {
     let item: Item
     let selected: Bool
+    var rememberedFor: String? = nil
 
     var body: some View {
         HStack {
@@ -274,6 +284,9 @@ struct QuickAccessRow: View {
                 }
             }
             Spacer()
+            if let rememberedFor {
+                Text("\(rememberedFor) で前に入力").font(.caption).foregroundStyle(selected ? Color.white.opacity(0.8) : Color.secondary)
+            }
             if item.favorite {
                 Image(systemName: "star.fill").font(.caption)
             }

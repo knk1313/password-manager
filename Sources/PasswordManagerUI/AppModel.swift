@@ -477,10 +477,18 @@ public final class AppModel: ObservableObject {
         store.supportDirectory.appendingPathComponent("usage.json")
     }
 
-    public func markUsed(_ id: UUID) {
+    public func markUsed(_ id: UUID, app bundleID: String? = nil) {
         guard let session else { return }
         if usage.vaultID != session.vaultID { usage = UsageLog(vaultID: session.vaultID) }
-        usage.record(id, at: now())
+        if let bundleID {
+            usage.recordApp(bundleID, item: id, at: now())
+        } else {
+            usage.record(id, at: now())
+        }
+        saveUsage()
+    }
+
+    func saveUsage() {
         if let data = try? usage.encoded() { try? AppModel.writePrivate(data, to: usageURL) }
     }
 
@@ -922,8 +930,17 @@ public final class AppModel: ObservableObject {
         return usage.sorted(base.filter { $0.matches(searchText) }, by: itemSort)
     }
 
-    public func quickAccessItems(query: String) -> [Item] {
-        usage.quickAccess(contents.activeItems.filter { $0.matches(query) }, query: query)
+    public func quickAccessItems(query: String, app bundleID: String? = nil) -> [Item] {
+        usage.quickAccess(contents.activeItems.filter { $0.matches(query) }, query: query, app: bundleID)
+    }
+
+    public func rememberedItem(forApp bundleID: String?) -> UUID? {
+        usage.rememberedItem(forApp: bundleID)
+    }
+
+    public func forgetApp(_ bundleID: String) {
+        usage.forgetApp(bundleID)
+        saveUsage()
     }
 
     public var selectedItem: Item? {
