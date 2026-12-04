@@ -159,6 +159,7 @@ public struct CLI {
       pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
       pm export --format csv|json [--out F] [--force]
                                              保管庫を平文で書き出す（毎回マスターパスワードを聞く。--out は 0600）
+      pm import-1pux FILE [--dry-run]         1Password の 1PUX の書き出しを、保管庫をフォルダに分けて取り込む
       pm import-json FILE [--dry-run]         pm export --format json で書いたファイルを取り込む
       pm run [--env-file F]... [--mask] -- CMD [ARGS...]
                                              pm:// の参照を解決して CMD を実行する
@@ -223,6 +224,7 @@ public struct CLI {
             case "import-env": try cmdImportEnv(rest)
             case "import-csv": try cmdImportCSV(rest)
             case "import-json": try cmdImportJSON(rest)
+            case "import-1pux": try cmdImport1PUX(rest)
             case "export": try cmdExport(rest)
             case "run": return try cmdRun(rest)
             case "plugin": return try cmdPlugin(rest)
@@ -1314,6 +1316,34 @@ public struct CLI {
             env.writeOutData(result.data)
         }
         env.writeErr(result.summary + "\n")
+    }
+
+    func cmdImport1PUX(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["dry-run"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "import-1pux には 1Password で書き出した .1pux を1つ渡す") }
+        let path = parsed.positionals[0]
+        let result: OnePUXImportResult
+        do {
+            result = try OnePUXImporter.importItems(from: env.readData(path), now: env.now())
+        } catch let error as OnePUXError {
+            throw UsageError(message: "\(path): \(error.localizedDescription)")
+        }
+        let skipped = result.skippedFiles.isEmpty ? "" : "。入れられないファイル \(result.skippedFiles.count)件: \(result.skippedFiles.joined(separator: ", "))"
+        if parsed.has("dry-run") {
+            for entry in result.items {
+                env.writeOut("\(entry.item.category.rawValue)\t\(entry.vaultName ?? Folder.personalName)\t\(entry.item.title)\t\(entry.item.username)\n")
+            }
+            env.writeErr("\(result.items.count)件を取り込める\(skipped)。保管庫は変えていない\n")
+            return
+        }
+        let (session, _) = try unlock()
+        var counts: (added: Int, duplicates: Int, skippedFiles: [String]) = (0, 0, [])
+        try session.modify { contents in
+            counts = try OnePUXImporter.merge(result.items, into: &contents, at: env.now())
+        }
+        let files = result.skippedFiles + counts.skippedFiles
+        let fileNote = files.isEmpty ? "" : "。入れられなかったファイル \(files.count)件: \(files.joined(separator: ", "))"
+        env.writeErr("\(counts.added)件を取り込んだ（同じ項目 \(counts.duplicates)件は飛ばした）\(fileNote)。平文の \(path) は消しておく\n")
     }
 
     func cmdImportJSON(_ args: [String]) throws {

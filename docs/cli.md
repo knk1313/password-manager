@@ -21,6 +21,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm unlink 項目 つないだ項目` | つながりを外す |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |
 | `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
+| `pm import-1pux FILE` | 1Password の 1PUX の書き出しを取り込む。個人以外の保管庫は同じ名前のフォルダに入れ、ワンタイムパスワード・パスワードの履歴・セクションのフィールド・2 MB までの書類も写す（`--dry-run` で確かめるだけ） |
 | `pm export --format csv\|json --out F` | 平文で書き出す（毎回マスターパスワードを聞く。添付は JSON だけ） |
 | `pm import-json FILE` | JSON で書き出したものを取り込む（同じ項目は飛ばす） |
 | `pm passwd` | マスターパスワードを変える |
