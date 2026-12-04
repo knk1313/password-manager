@@ -1,0 +1,538 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import PasswordManagerCore
+import SwiftUI
+
+public enum SidebarSelection: Hashable {
+    case all
+    case favorites
+    case category(ItemCategory)
+    case tag(String)
+    case watchtower
+    case archive
+}
+
+public enum SettingsKey {
+    public static let autoLockMinutes = "autoLockMinutes"
+    public static let lockOnSleep = "lockOnSleep"
+    public static let clipboardSeconds = "clipboardSeconds"
+    public static let touchID = "touchIDEnabled"
+    public static let quickUnlockHours = "quickUnlockHours"
+    public static let cliIntegration = "cliIntegrationEnabled"
+
+    static let defaults: [String: Any] = [
+        autoLockMinutes: 10,
+        lockOnSleep: true,
+        clipboardSeconds: 90,
+        touchID: true,
+        quickUnlockHours: 12,
+        cliIntegration: false,
+    ]
+}
+
+enum AppError: Error, LocalizedError {
+    case secretKeyNeeded
+    case secretKeyMalformed
+    case passwordsDiffer
+
+    var errorDescription: String? {
+        switch self {
+        case .secretKeyNeeded: return "この Mac には Secret Key が保存されていない。緊急キットの Secret Key を入れる"
+        case .secretKeyMalformed: return "Secret Key の形が違う（P1- で始まる）"
+        case .passwordsDiffer: return "2回の入力が一致しない"
+        }
+    }
+}
+
+public struct AgentGrant: Equatable, Sendable {
+    public var session: TerminalSession
+    public var grantedAt: Date
+    public var lastUsed: Date
+}
+
+@MainActor
+public final class AppModel: ObservableObject {
+    public static let agentIdleLimit: TimeInterval = 10 * 60
+    public static let agentMaxAge: TimeInterval = 12 * 3600
+
+    public enum Phase: Equatable {
+        case setup
+        case locked
+        case unlocked
+    }
+
+    @Published public private(set) var phase: Phase
+    @Published public private(set) var contents = VaultContents()
+    @Published public var sidebar: SidebarSelection? = .all
+    @Published public var selectedItemID: UUID?
+    @Published public var searchText = ""
+    @Published public var errorMessage: String?
+    @Published public private(set) var isWorking = false
+    @Published public var emergencyKit: SecretKey?
+    @Published public private(set) var needsSecretKey = false
+    @Published public private(set) var quickUnlockAvailable = false
+    @Published public private(set) var compromisedPasswords: Set<String> = []
+    @Published public private(set) var breachCheck: BreachCheckState = .notRun
+    @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
+    @Published public private(set) var agentProblem: String?
+
+    public enum BreachCheckState: Equatable {
+        case notRun
+        case running(done: Int, total: Int)
+        case finished(Date)
+        case failed(String)
+    }
+
+    let store: VaultStore
+    let secretKeys: SecretKeyStore
+    let defaults: UserDefaults
+    let iterations: Int
+    let minimumIterations: Int
+    let biometrics: BiometricAuthenticator
+    let clipboard: ClipboardManager
+    let terminalSession: @Sendable (AgentPeer) -> TerminalSession
+    let now: () -> Date
+
+    private var session: VaultSession?
+    private(set) var secretKey: SecretKey?
+    private var quickUnlockKey: Data?
+    private var quickUnlockExpiry: Date?
+    private var observers: [NSObjectProtocol] = []
+    private var idleTimer: Timer?
+    private var agentServer: AgentServer?
+    private var pendingAgentApprovals: [String: Task<Bool, Never>] = [:]
+
+    public init(
+        store: VaultStore = VaultStore(url: VaultStore.defaultURL()),
+        secretKeys: SecretKeyStore = SecretKeyStores.platformDefault(),
+        defaults: UserDefaults = .standard,
+        iterations: Int = KDFParameters.defaultIterations,
+        minimumIterations: Int = KDFParameters.minimumIterations,
+        biometrics: BiometricAuthenticator = SystemBiometrics(),
+        clipboard: ClipboardManager = ClipboardManager(),
+        terminalSession: @escaping @Sendable (AgentPeer) -> TerminalSession = TerminalSession.of,
+        now: @escaping () -> Date = Date.init
+    ) {
+        defaults.register(defaults: SettingsKey.defaults)
+        self.store = store
+        self.secretKeys = secretKeys
+        self.defaults = defaults
+        self.iterations = iterations
+        self.minimumIterations = minimumIterations
+        self.biometrics = biometrics
+        self.clipboard = clipboard
+        self.terminalSession = terminalSession
+        self.now = now
+        self.phase = store.exists ? .locked : .setup
+        refreshLockState()
+    }
+
+    public var vaultPath: String { store.url.path }
+
+    public var autoLockMinutes: Int { defaults.integer(forKey: SettingsKey.autoLockMinutes) }
+    public var clipboardSeconds: Int { defaults.integer(forKey: SettingsKey.clipboardSeconds) }
+    public var touchIDEnabled: Bool { defaults.bool(forKey: SettingsKey.touchID) }
+    public var biometricsAvailable: Bool { biometrics.isAvailable }
+    public var cliIntegrationEnabled: Bool { defaults.bool(forKey: SettingsKey.cliIntegration) }
+    public var agentRunning: Bool { agentServer?.isRunning ?? false }
+
+    func refreshLockState() {
+        guard phase != .setup else { return }
+        if let expiry = quickUnlockExpiry, expiry <= Date() {
+            forgetQuickUnlock()
+        }
+        quickUnlockAvailable = quickUnlockKey != nil && touchIDEnabled && biometrics.isAvailable
+        if phase == .locked, let file = try? store.read() {
+            needsSecretKey = (try? secretKeys.load(vaultID: file.vaultID)) == nil
+        }
+    }
+
+    public func createVault(password: String, confirmation: String) async {
+        guard password == confirmation else {
+            errorMessage = AppError.passwordsDiffer.localizedDescription
+            return
+        }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try MasterPassword.validateNew(password)
+            let key = SecretKey.generate()
+            let store = self.store
+            let iterations = self.iterations
+            let session = try await Task.detached(priority: .userInitiated) {
+                try VaultSession.create(store: store, password: password, secretKey: key, iterations: iterations)
+            }.value
+            do {
+                try secretKeys.save(key, vaultID: session.vaultID)
+            } catch {
+                errorMessage = "Secret Key をキーチェーンに保存できなかった。緊急キットを必ず控える（\(error.localizedDescription)）"
+            }
+            emergencyKit = key
+            finishUnlock(session, key: key)
+            updateAgentServer()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func unlock(password: String, secretKeyText: String = "") async {
+        isWorking = true
+        defer { isWorking = false }
+        let store = self.store
+        let secretKeys = self.secretKeys
+        let minimumIterations = self.minimumIterations
+        do {
+            let (session, key, typed) = try await Task.detached(priority: .userInitiated) { () throws -> (VaultSession, SecretKey, Bool) in
+                let file = try store.read()
+                var typed = false
+                let key: SecretKey
+                if let stored = try? secretKeys.load(vaultID: file.vaultID) {
+                    key = stored
+                } else {
+                    let text = secretKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { throw AppError.secretKeyNeeded }
+                    guard let parsed = try? SecretKey(parsing: text) else { throw AppError.secretKeyMalformed }
+                    key = parsed
+                    typed = true
+                }
+                let session = try VaultSession.unlock(
+                    store: store, password: password, secretKey: key, minimumIterations: minimumIterations
+                )
+                return (session, key, typed)
+            }.value
+            if typed {
+                try? secretKeys.save(key, vaultID: session.vaultID)
+            }
+            finishUnlock(session, key: key)
+        } catch {
+            errorMessage = error.localizedDescription
+            refreshLockState()
+        }
+    }
+
+    public func unlockWithBiometrics() async {
+        refreshLockState()
+        guard quickUnlockAvailable, let key = quickUnlockKey, let secretKey else { return }
+        do {
+            try await biometrics.authenticate(reason: "保管庫のロックを解除する")
+            let session = try VaultSession.unlock(store: store, vaultKeyData: key)
+            finishUnlock(session, key: secretKey)
+        } catch let error as VaultError {
+            forgetQuickUnlock()
+            errorMessage = error.localizedDescription
+        } catch {
+            errorMessage = nil
+        }
+    }
+
+    func finishUnlock(_ session: VaultSession, key: SecretKey) {
+        self.session = session
+        self.secretKey = key
+        contents = session.contents
+        errorMessage = nil
+        needsSecretKey = false
+        if touchIDEnabled && biometrics.isAvailable {
+            quickUnlockKey = session.vaultKeyData
+            let hours = max(1, defaults.integer(forKey: SettingsKey.quickUnlockHours))
+            quickUnlockExpiry = Date().addingTimeInterval(TimeInterval(hours * 3600))
+        }
+        phase = .unlocked
+    }
+
+    public func lock() {
+        guard phase == .unlocked else { return }
+        session = nil
+        contents = VaultContents()
+        selectedItemID = nil
+        searchText = ""
+        compromisedPasswords = []
+        breachCheck = .notRun
+        emergencyKit = nil
+        agentGrants = [:]
+        phase = .locked
+        if !touchIDEnabled { forgetQuickUnlock() }
+        refreshLockState()
+    }
+
+    public func forgetQuickUnlock() {
+        quickUnlockKey = nil
+        quickUnlockExpiry = nil
+        quickUnlockAvailable = false
+    }
+
+    public func reloadFromDisk() {
+        guard let session else { return }
+        do {
+            try session.reload()
+            contents = session.contents
+        } catch {
+            lock()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func mutate(_ body: (inout VaultContents) throws -> Void) {
+        guard let session else { return }
+        do {
+            try session.modify(body)
+            contents = session.contents
+        } catch {
+            errorMessage = error.localizedDescription
+            contents = session.contents
+        }
+    }
+
+    public func save(_ item: Item) {
+        mutate { contents in
+            if contents.item(id: item.id) == nil {
+                contents.add(item)
+            }
+            try contents.update(item)
+        }
+        selectedItemID = item.id
+    }
+
+    public func toggleFavorite(_ id: UUID) {
+        mutate { contents in
+            guard var item = contents.item(id: id) else { return }
+            item.favorite.toggle()
+            try contents.update(item)
+        }
+    }
+
+    public func setArchived(_ id: UUID, _ archived: Bool) {
+        mutate { try $0.setArchived(id, archived) }
+        if selectedItemID == id { selectedItemID = nil }
+    }
+
+    public func deletePermanently(_ id: UUID) {
+        mutate { try $0.deletePermanently(id) }
+        if selectedItemID == id { selectedItemID = nil }
+    }
+
+    public func changePassword(to newPassword: String, confirmation: String) async -> Bool {
+        guard newPassword == confirmation else {
+            errorMessage = AppError.passwordsDiffer.localizedDescription
+            return false
+        }
+        guard let session, let secretKey else { return false }
+        isWorking = true
+        defer { isWorking = false }
+        let iterations = self.iterations
+        do {
+            try MasterPassword.validateNew(newPassword)
+            try await Task.detached(priority: .userInitiated) {
+                try session.changePassword(to: newPassword, secretKey: secretKey, iterations: iterations)
+            }.value
+            contents = session.contents
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @Published public var importMessage: String?
+
+    public func importCSV(from url: URL) {
+        guard phase == .unlocked else { return }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let result = try CSVImporter.importItems(fromCSV: text)
+            var counts = (added: 0, duplicates: 0)
+            mutate { contents in
+                counts = CSVImporter.merge(result.items, into: &contents)
+            }
+            guard errorMessage == nil else { return }
+            importMessage = "\(counts.added)件を取り込みました（同じ項目 \(counts.duplicates)件と空の行 \(result.skippedEmpty)件は飛ばしました）。\(url.lastPathComponent) にはパスワードが平文で入っているので、ゴミ箱に入れて空にしてください。"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func showEmergencyKit() {
+        emergencyKit = secretKey
+    }
+
+    public func copy(_ value: String) {
+        clipboard.copy(value, clearAfter: clipboardSeconds)
+    }
+
+    public var watchtower: WatchtowerReport {
+        Watchtower.analyze(contents.items, compromisedPasswords: compromisedPasswords)
+    }
+
+    public var visibleItems: [Item] {
+        let base: [Item]
+        switch sidebar ?? .all {
+        case .all: base = contents.activeItems
+        case .favorites: base = contents.activeItems.filter(\.favorite)
+        case .category(let category): base = contents.activeItems.filter { $0.category == category }
+        case .tag(let tag): base = contents.activeItems.filter { $0.tags.contains(tag) }
+        case .archive: base = contents.archivedItems
+        case .watchtower:
+            let report = watchtower
+            base = contents.activeItems.filter { !report.issues(for: $0.id).isEmpty }
+        }
+        return base.filter { $0.matches(searchText) }.sorted {
+            $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
+    }
+
+    public func quickAccessItems(query: String) -> [Item] {
+        contents.activeItems
+            .filter { $0.matches(query) }
+            .sorted {
+                if $0.favorite != $1.favorite { return $0.favorite }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+    }
+
+    public var selectedItem: Item? {
+        selectedItemID.flatMap { contents.item(id: $0) }
+    }
+
+    public func checkBreaches() async {
+        let passwords = Array(Set(contents.activeItems.map(\.password).filter { !$0.isEmpty }))
+        var found: Set<String> = []
+        breachCheck = .running(done: 0, total: passwords.count)
+        do {
+            for (index, password) in passwords.enumerated() {
+                if try await PwnedPasswords.check(password) > 0 {
+                    found.insert(password)
+                }
+                guard phase == .unlocked else { return }
+                breachCheck = .running(done: index + 1, total: passwords.count)
+            }
+            compromisedPasswords = found
+            breachCheck = .finished(Date())
+        } catch {
+            breachCheck = .failed(error.localizedDescription)
+        }
+    }
+
+    public func startMonitoring() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let lockOnSleep: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.defaults.bool(forKey: SettingsKey.lockOnSleep) else { return }
+                self.lock()
+            }
+        }
+        observers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: lockOnSleep))
+        observers.append(workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: lockOnSleep))
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: lockOnSleep
+        ))
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reloadFromDisk() }
+        })
+        updateAgentServer()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkIdle() }
+        }
+    }
+
+    func checkIdle() {
+        refreshLockState()
+        guard phase == .unlocked, autoLockMinutes > 0 else { return }
+        let anyInput = CGEventType(rawValue: ~0)!
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        if idle >= TimeInterval(autoLockMinutes * 60) {
+            lock()
+        }
+    }
+
+    public func updateAgentServer() {
+        guard cliIntegrationEnabled, phase != .setup else {
+            agentServer?.stop()
+            agentServer = nil
+            agentGrants = [:]
+            agentProblem = nil
+            return
+        }
+        guard agentServer == nil else { return }
+        let server = AgentServer(path: AgentSocket.defaultPath(for: store)) { [weak self] request, peer, respond in
+            Task { @MainActor in
+                guard let self else {
+                    respond(AgentResponse(status: .locked))
+                    return
+                }
+                respond(await self.handleAgentRequest(request, from: peer))
+            }
+        }
+        do {
+            try server.start()
+            agentServer = server
+            agentProblem = nil
+        } catch {
+            agentProblem = error.localizedDescription
+        }
+    }
+
+    public func handleAgentRequest(_ request: AgentRequest, from peer: AgentPeer) async -> AgentResponse {
+        guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
+        let terminal = terminalSession(peer)
+        if !hasValidGrant(terminal.key) {
+            guard await approve(terminal, command: request.command) else {
+                return AgentResponse(status: .denied, message: "Password Manager で許可されなかった")
+            }
+        }
+        guard phase == .unlocked else { return AgentResponse(status: .locked) }
+        reloadFromDisk()
+        guard phase == .unlocked else { return AgentResponse(status: .locked) }
+        let date = now()
+        agentGrants[terminal.key]?.lastUsed = date
+        return AgentResponse.resolving(request, in: contents, at: date)
+    }
+
+    func hasValidGrant(_ key: String) -> Bool {
+        guard let grant = agentGrants[key] else { return false }
+        let date = now()
+        if date.timeIntervalSince(grant.lastUsed) > AppModel.agentIdleLimit
+            || date.timeIntervalSince(grant.grantedAt) > AppModel.agentMaxAge {
+            agentGrants[key] = nil
+            return false
+        }
+        return true
+    }
+
+    func approve(_ terminal: TerminalSession, command: String) async -> Bool {
+        if let pending = pendingAgentApprovals[terminal.key] {
+            return await pending.value
+        }
+        let reason = "ターミナル（\(terminal.name)）の「\(command.prefix(80))」に保管庫の値を渡す"
+        let task = Task { () -> Bool in
+            do {
+                try await self.biometrics.authorize(reason: reason)
+                return true
+            } catch {
+                return false
+            }
+        }
+        pendingAgentApprovals[terminal.key] = task
+        let approved = await task.value
+        pendingAgentApprovals[terminal.key] = nil
+        if approved, phase == .unlocked {
+            let date = now()
+            agentGrants[terminal.key] = AgentGrant(session: terminal, grantedAt: date, lastUsed: date)
+        }
+        return approved && phase == .unlocked
+    }
+
+    public func revokeAgentGrants() {
+        agentGrants = [:]
+    }
+
+    public func prepareForQuit() {
+        agentServer?.stop()
+        agentServer = nil
+        clipboard.clearNowIfOwned()
+        forgetQuickUnlock()
+        lock()
+    }
+}

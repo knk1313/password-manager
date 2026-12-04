@@ -13,7 +13,31 @@
 - macOS 14 以降
 - Xcode か Command Line Tools（Swift 5.10 以降）
 
-## CLI を入れる
+## Mac アプリを作る
+
+```bash
+scripts/build-app.sh
+cp -R "dist/Password Manager.app" /Applications/
+cp dist/pm /usr/local/bin/pm
+```
+
+`dist/` に `Password Manager.app` と `pm` ができる。どちらも自分の Mac 用に ad-hoc 署名する。初めて開くときに「開発元を確認できない」と出たら、Finder でアプリを右クリックして「開く」を選ぶ。
+
+### アプリの使い方
+
+- 初回は保管庫を作る。表示される緊急キットの Secret Key を控える
+- 2回目からはマスターパスワードで開く。アプリを終了するまでは Touch ID でも開ける（設定で変えられる）
+- どのアプリにいても `⌥⌘\` でクイックアクセスを開き、探して `↩` でパスワード、`⇧↩` でユーザー名、`⌥↩` でワンタイムパスワードをコピーする。`⌘↩` なら、開く前に使っていたアプリにユーザー名・Tab・パスワードを打ち込む（初回はシステム設定の「アクセシビリティ」で許可する）
+- コピーした値は90秒後にクリップボードから消える。クリップボード履歴アプリには残さない印を付ける
+- 操作がないまま10分たつか、スリープや画面ロックで、保管庫をロックする
+- Watchtower で、弱い・使い回し・`http://` のパスワードを見つける。「漏えいを確認」を押すと、パスワードのハッシュの先頭5文字だけを Have I Been Pwned に送って照合する
+- 「ファイル > パスワードを CSV から読み込む」で、1Password・Apple パスワード・Chrome・Bitwarden・Firefox から書き出した CSV を取り込む。取り込んだあとは CSV を消す
+- メニューバーの鍵アイコンから、クイックアクセスとパスワードの生成を使える
+- 「設定 > セキュリティ > pm コマンドからこのアプリの保管庫を使う」を入れると、アプリが開いている間は `pm get`・`pm read`・`pm run` がマスターパスワードを聞かない。ターミナルごとに最初の1回だけ Touch ID かログインパスワードで許可する
+
+アプリと `pm` は同じ保管庫とキーチェーンの Secret Key を使う。アプリを作り直すと、キーチェーンの読み出しを許すかをもう一度聞かれる。
+
+## CLI だけを入れる
 
 ```bash
 swift build -c release
@@ -65,8 +89,9 @@ pbpaste | pm set myapp GITHUB_TOKEN --create
 | `pm read pm://項目/フィールド` | 参照の値を出す |
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
 | `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
+| `pm import-csv FILE` | ほかのパスワードマネージャーの CSV を取り込む（`--dry-run` で確かめるだけ） |
 | `pm passwd` | マスターパスワードを変える |
 | `pm secret-key` | Secret Key を表示する |
 | `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
 
-保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。
+保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。アプリに頼まずに毎回マスターパスワードで開くときは `PM_NO_AGENT=1` を付ける。

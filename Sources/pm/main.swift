@@ -157,6 +157,11 @@ clipboard = PasteboardWriter()
 clipboard = nil
 #endif
 
+let store = VaultStore(url: VaultStore.defaultURL(environment: processEnvironment))
+let agent: AgentConnecting? = processEnvironment["PM_NO_AGENT"] == "1"
+    ? nil
+    : AgentClient(path: AgentSocket.defaultPath(for: store))
+
 let environment = CLIEnvironment(
     readStdin: { FileHandle.standardInput.readDataToEndOfFile() },
     writeOut: { FileHandle.standardOutput.write(Data($0.utf8)) },
@@ -164,11 +169,12 @@ let environment = CLIEnvironment(
     stdinIsTTY: isatty(STDIN_FILENO) == 1,
     stdoutIsTTY: isatty(STDOUT_FILENO) == 1,
     prompt: promptHidden,
-    store: VaultStore(url: VaultStore.defaultURL(environment: processEnvironment)),
+    store: store,
     secretKeys: SecretKeyStores.platformDefault(environment: processEnvironment),
     processEnvironment: processEnvironment,
     runner: SystemRunner(),
     clipboard: clipboard,
+    agent: agent,
     version: version
 )
 

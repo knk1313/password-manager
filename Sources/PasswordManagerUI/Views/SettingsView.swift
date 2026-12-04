@@ -1,0 +1,156 @@
+import AppKit
+import PasswordManagerCore
+import SwiftUI
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings()
+                .tabItem { Label("一般", systemImage: "gearshape") }
+            SecuritySettings()
+                .tabItem { Label("セキュリティ", systemImage: "lock.shield") }
+        }
+        .frame(width: 480)
+    }
+}
+
+struct GeneralSettings: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage(SettingsKey.clipboardSeconds) var clipboardSeconds = 90
+
+    var body: some View {
+        Form {
+            Picker("コピーした内容を消すまで", selection: $clipboardSeconds) {
+                Text("30秒").tag(30)
+                Text("90秒").tag(90)
+                Text("3分").tag(180)
+                Text("消さない").tag(0)
+            }
+            LabeledContent("クイックアクセス") {
+                Text("⌥⌘\\").font(.body.monospaced())
+            }
+            LabeledContent("保管庫の場所") {
+                Text(model.vaultPath)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+            }
+            HStack {
+                Spacer()
+                Button("Finder で表示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.vaultPath)])
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+}
+
+struct SecuritySettings: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage(SettingsKey.autoLockMinutes) var autoLockMinutes = 10
+    @AppStorage(SettingsKey.lockOnSleep) var lockOnSleep = true
+    @AppStorage(SettingsKey.touchID) var touchID = true
+    @AppStorage(SettingsKey.quickUnlockHours) var quickUnlockHours = 12
+    @AppStorage(SettingsKey.cliIntegration) var cliIntegration = false
+    @State var newPassword = ""
+    @State var confirmation = ""
+    @State var changed = false
+
+    var body: some View {
+        Form {
+            Section("ロック") {
+                Picker("操作がないとロック", selection: $autoLockMinutes) {
+                    Text("1分").tag(1)
+                    Text("5分").tag(5)
+                    Text("10分").tag(10)
+                    Text("30分").tag(30)
+                    Text("1時間").tag(60)
+                    Text("しない").tag(0)
+                }
+                Toggle("スリープや画面ロックでロック", isOn: $lockOnSleep)
+            }
+            Section {
+                Toggle("Touch ID で開く", isOn: $touchID)
+                    .disabled(!model.biometricsAvailable)
+                    .onChange(of: touchID) { _, enabled in
+                        if !enabled { model.forgetQuickUnlock() }
+                    }
+                Picker("マスターパスワードを聞き直す間隔", selection: $quickUnlockHours) {
+                    Text("4時間").tag(4)
+                    Text("12時間").tag(12)
+                    Text("24時間").tag(24)
+                    Text("72時間").tag(72)
+                }
+                .disabled(!touchID)
+            } header: {
+                Text("Touch ID")
+            } footer: {
+                Text(model.biometricsAvailable
+                     ? "アプリを終了すると、次はマスターパスワードが要ります。"
+                     : "この Mac では Touch ID が使えません。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("pm コマンドからこのアプリの保管庫を使う", isOn: $cliIntegration)
+                    .onChange(of: cliIntegration) { _, _ in model.updateAgentServer() }
+                if cliIntegration {
+                    HStack {
+                        Text(model.agentGrants.isEmpty
+                             ? "許可しているターミナルはありません"
+                             : "許可しているターミナル: \(model.agentGrants.values.map(\.session.name).sorted().joined(separator: ", "))")
+                        Spacer()
+                        Button("許可を取り消す") { model.revokeAgentGrants() }
+                            .disabled(model.agentGrants.isEmpty)
+                    }
+                    if let problem = model.agentProblem {
+                        Text(problem).foregroundStyle(.red)
+                    }
+                }
+            } header: {
+                Text("pm コマンド")
+            } footer: {
+                Text("アプリが開いている間は、ターミナルごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if model.phase == .unlocked {
+                Section("マスターパスワードを変える") {
+                    SecureField("新しいマスターパスワード", text: $newPassword)
+                    SecureField("もう一度", text: $confirmation)
+                    if !newPassword.isEmpty {
+                        StrengthMeter(password: newPassword)
+                    }
+                    HStack {
+                        if changed {
+                            Label("変えました", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        }
+                        Spacer()
+                        Button("変える") {
+                            Task {
+                                changed = await model.changePassword(to: newPassword, confirmation: confirmation)
+                                if changed {
+                                    newPassword = ""
+                                    confirmation = ""
+                                }
+                            }
+                        }
+                        .disabled(newPassword.isEmpty || model.isWorking)
+                    }
+                }
+                Section("緊急キット") {
+                    HStack {
+                        Text("Secret Key をもう一度見る、印刷する")
+                        Spacer()
+                        Button("表示…") { model.showEmergencyKit() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+}

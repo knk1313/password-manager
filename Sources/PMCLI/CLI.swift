@@ -10,6 +10,12 @@ public protocol ClipboardWriter {
     func copy(_ value: String, clearAfter seconds: Int) throws
 }
 
+public protocol AgentConnecting {
+    func send(_ request: AgentRequest) throws -> AgentResponse?
+}
+
+extension AgentClient: AgentConnecting {}
+
 public struct CLIEnvironment {
     public var readStdin: () -> Data
     public var writeOut: (String) -> Void
@@ -26,6 +32,7 @@ public struct CLIEnvironment {
     public var iterations: Int
     public var minimumIterations: Int
     public var readFile: (String) throws -> String
+    public var agent: AgentConnecting?
     public var version: String
 
     public init(
@@ -44,6 +51,7 @@ public struct CLIEnvironment {
         iterations: Int = KDFParameters.defaultIterations,
         minimumIterations: Int = KDFParameters.minimumIterations,
         readFile: @escaping (String) throws -> String = { try String(contentsOfFile: $0, encoding: .utf8) },
+        agent: AgentConnecting? = nil,
         version: String
     ) {
         self.readStdin = readStdin
@@ -61,8 +69,14 @@ public struct CLIEnvironment {
         self.iterations = iterations
         self.minimumIterations = minimumIterations
         self.readFile = readFile
+        self.agent = agent
         self.version = version
     }
+}
+
+struct AgentDenied: Error, LocalizedError {
+    let message: String?
+    var errorDescription: String? { message ?? "Password Manager アプリで許可されなかった" }
 }
 
 public struct CLI {
@@ -91,6 +105,7 @@ public struct CLI {
                                              パスワードを作って出す（保存しない）
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
+      pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
       pm run [--env-file F]... [--mask] -- CMD [ARGS...]
                                              pm:// の参照を解決して CMD を実行する
       pm passwd                              マスターパスワードを変える
@@ -123,6 +138,7 @@ public struct CLI {
             case "rm": try cmdRemove(rest)
             case "gen": try cmdGen(rest)
             case "import-env": try cmdImportEnv(rest)
+            case "import-csv": try cmdImportCSV(rest)
             case "run": return try cmdRun(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
@@ -169,6 +185,38 @@ public struct CLI {
             try? env.secretKeys.save(key, vaultID: file.vaultID)
         }
         return (session, key)
+    }
+
+    func resolve(_ references: [SecretReference], command: String) throws -> [Result<String, Error>] {
+        if let agent = env.agent,
+           let response = try? agent.send(AgentRequest(references: references.map(\.description), command: command)) {
+            switch response.status {
+            case .ok:
+                if let values = response.values, values.count == references.count {
+                    return zip(references, values).map { pair -> Result<String, Error> in
+                        guard let value = pair.1 else {
+                            return .failure(ReferenceError.fieldNotFound(pair.0.description))
+                        }
+                        return .success(value)
+                    }
+                }
+            case .denied:
+                throw AgentDenied(message: response.message)
+            case .error:
+                if let message = response.message { throw UsageError(message: message) }
+            case .locked:
+                env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
+            }
+        }
+        let (session, _) = try unlock()
+        let now = env.now()
+        return references.map { reference -> Result<String, Error> in
+            Result { try reference.resolve(in: session.contents, at: now) }
+        }
+    }
+
+    func resolveOne(_ reference: SecretReference, command: String) throws -> String {
+        try resolve([reference], command: command)[0].get()
     }
 
     func readSecretValue(label: String) throws -> String {
@@ -233,16 +281,14 @@ public struct CLI {
         let parsed = try parseArguments(args, values: ["field"], flags: ["copy"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "get には項目を1つ渡す") }
         let reference = SecretReference(item: parsed.positionals[0], field: parsed.value("field") ?? "password")
-        let (session, _) = try unlock()
-        try output(reference.resolve(in: session.contents, at: env.now()), copy: parsed.has("copy"))
+        try output(resolveOne(reference, command: "pm get"), copy: parsed.has("copy"))
     }
 
     func cmdRead(_ args: [String]) throws {
         let parsed = try parseArguments(args, flags: ["copy"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "read には参照を1つ渡す") }
         let reference = try SecretReference(parsing: parsed.positionals[0])
-        let (session, _) = try unlock()
-        try output(reference.resolve(in: session.contents, at: env.now()), copy: parsed.has("copy"))
+        try output(resolveOne(reference, command: "pm read"), copy: parsed.has("copy"))
     }
 
     static func category(_ name: String?) throws -> ItemCategory {
@@ -411,6 +457,31 @@ public struct CLI {
         env.writeErr("\(stored)件を \(title) に取り込んだ。出力で \(path) を置き換え、平文の値を残さない（コメントは出力に含まれない）\n")
     }
 
+    func cmdImportCSV(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["dry-run"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "import-csv には CSV のパスを1つ渡す") }
+        let path = parsed.positionals[0]
+        let result: CSVImportResult
+        do {
+            result = try CSVImporter.importItems(fromCSV: env.readFile(path), now: env.now())
+        } catch let error as CSVError {
+            throw UsageError(message: "\(path): \(error.localizedDescription)")
+        }
+        if parsed.has("dry-run") {
+            for item in result.items {
+                env.writeOut("\(item.category.rawValue)\t\(item.title)\t\(item.username)\n")
+            }
+            env.writeErr("\(result.items.count)件を取り込める（空の行 \(result.skippedEmpty)件は飛ばす）。保管庫は変えていない\n")
+            return
+        }
+        let (session, _) = try unlock()
+        var counts = (added: 0, duplicates: 0)
+        try session.modify { contents in
+            counts = CSVImporter.merge(result.items, into: &contents)
+        }
+        env.writeErr("\(counts.added)件を取り込んだ（同じ項目 \(counts.duplicates)件と空の行 \(result.skippedEmpty)件は飛ばした）。平文の \(path) は消しておく\n")
+    }
+
     func cmdRun(_ args: [String]) throws -> Int32 {
         let parsed = try parseArguments(args, values: ["env-file"], flags: ["mask"])
         guard parsed.positionals.isEmpty, let command = parsed.afterDoubleDash, !command.isEmpty else {
@@ -432,15 +503,16 @@ public struct CLI {
         }
         var secrets: [String] = []
         if !references.isEmpty {
-            let (session, _) = try unlock()
+            let keys = references.keys.sorted()
+            let results = try resolve(keys.map { references[$0]! }, command: "pm run " + command.joined(separator: " "))
             var missing: [String] = []
-            for (key, reference) in references {
-                do {
-                    let value = try reference.resolve(in: session.contents, at: env.now())
+            for (key, result) in zip(keys, results) {
+                switch result {
+                case .success(let value):
                     environment[key] = value
                     if !value.isEmpty { secrets.append(value) }
-                } catch {
-                    missing.append("\(key)（\(reference)）")
+                case .failure:
+                    missing.append("\(key)（\(references[key]!)）")
                 }
             }
             if !missing.isEmpty {

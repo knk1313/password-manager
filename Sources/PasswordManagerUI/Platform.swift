@@ -1,0 +1,195 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+import LocalAuthentication
+import PasswordManagerCore
+
+public protocol BiometricAuthenticator {
+    var isAvailable: Bool { get }
+    func authenticate(reason: String) async throws
+    func authorize(reason: String) async throws
+}
+
+extension BiometricAuthenticator {
+    public func authorize(reason: String) async throws {
+        try await authenticate(reason: reason)
+    }
+}
+
+public struct SystemBiometrics: BiometricAuthenticator {
+    public init() {}
+
+    public var isAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
+    public func authenticate(reason: String) async throws {
+        let context = LAContext()
+        context.localizedFallbackTitle = ""
+        _ = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+    }
+
+    public func authorize(reason: String) async throws {
+        _ = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+    }
+}
+
+public struct TerminalSession: Equatable, Sendable {
+    public var key: String
+    public var name: String
+
+    public init(key: String, name: String) {
+        self.key = key
+        self.name = name
+    }
+
+    static func processInfo(_ pid: pid_t) -> kinfo_proc? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info
+    }
+
+    static func command(of info: kinfo_proc) -> String {
+        var comm = info.kp_proc.p_comm
+        return withUnsafeBytes(of: &comm) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+
+    public static func of(_ peer: AgentPeer) -> TerminalSession {
+        guard let info = processInfo(peer.pid) else {
+            return TerminalSession(key: "pid:\(peer.pid)", name: "pid \(peer.pid)")
+        }
+        let parent = info.kp_eproc.e_ppid
+        let name = processInfo(parent).map(command(of:)) ?? "pid \(parent)"
+        let tty = info.kp_eproc.e_tdev
+        if tty != -1 {
+            return TerminalSession(key: "tty:\(tty)", name: name)
+        }
+        return TerminalSession(key: "pid:\(parent)", name: name)
+    }
+}
+
+public final class ClipboardManager {
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
+
+    let pasteboard: NSPasteboard
+    private var ownedChangeCount: Int?
+    private var generation = 0
+
+    public init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
+    }
+
+    public func copy(_ value: String, clearAfter seconds: Int) {
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
+        pasteboard.setData(Data(), forType: ClipboardManager.concealedType)
+        pasteboard.setString(Bundle.main.bundleIdentifier ?? "com.knk1313.password-manager", forType: ClipboardManager.sourceType)
+        let change = pasteboard.changeCount
+        ownedChangeCount = change
+        generation += 1
+        let current = generation
+        guard seconds > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
+            guard let self, self.generation == current else { return }
+            self.clearNowIfOwned()
+        }
+    }
+
+    public func clearNowIfOwned() {
+        guard let owned = ownedChangeCount, pasteboard.changeCount == owned else { return }
+        pasteboard.clearContents()
+        ownedChangeCount = nil
+    }
+}
+
+public final class GlobalHotKey {
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
+    private let action: () -> Void
+
+    public init?(keyCode: UInt32, modifiers: UInt32, action: @escaping () -> Void) {
+        self.action = action
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
+            guard let userData else { return noErr }
+            let hotKey = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
+            DispatchQueue.main.async { hotKey.action() }
+            return noErr
+        }, 1, &spec, context, &handlerRef)
+        guard installed == noErr else { return nil }
+        let id = EventHotKeyID(signature: OSType(0x504D_4752), id: 1)
+        let registered = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
+        guard registered == noErr else { return nil }
+    }
+
+    public static func quickAccess(action: @escaping () -> Void) -> GlobalHotKey? {
+        GlobalHotKey(keyCode: UInt32(kVK_ANSI_Backslash), modifiers: UInt32(optionKey | cmdKey), action: action)
+    }
+
+    deinit {
+        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
+        if let handlerRef { RemoveEventHandler(handlerRef) }
+    }
+}
+
+public enum AutoTypeStep: Equatable, Sendable {
+    case text(String)
+    case tab
+}
+
+public enum AutoType {
+    public static func steps(for item: Item) -> [AutoTypeStep] {
+        switch (item.username.isEmpty, item.password.isEmpty) {
+        case (false, false): return [.text(item.username), .tab, .text(item.password)]
+        case (true, false): return [.text(item.password)]
+        case (false, true): return [.text(item.username)]
+        case (true, true): return []
+        }
+    }
+
+    public static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    public static func askForTrust() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    public static func type(_ steps: [AutoTypeStep], into pid: pid_t, completion: @escaping @Sendable (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let source = CGEventSource(stateID: .hidSystemState)
+            let presses: [String?] = steps.flatMap { step -> [String?] in
+                switch step {
+                case .tab: return [nil]
+                case .text(let text): return text.map { String($0) }
+                }
+            }
+            for text in presses {
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                    completion(false)
+                    return
+                }
+                press(source: source, key: text == nil ? CGKeyCode(kVK_Tab) : 0, text: text)
+            }
+            completion(true)
+        }
+    }
+
+    static func press(source: CGEventSource?, key: CGKeyCode, text: String?) {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
+            if let text {
+                let units = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+            event.flags = []
+            event.post(tap: .cghidEventTap)
+            usleep(6_000)
+        }
+    }
+}

@@ -1,0 +1,3 @@
+import PasswordManagerUI
+
+PasswordManagerApp.main()
