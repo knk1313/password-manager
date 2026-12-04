@@ -6,6 +6,8 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 |---|---|
 | `pm read pm://項目/フィールド` | 参照の値を出す |
 | `pm add 名前 --category card\|identity` | クレジットカードか個人情報の項目を、空の欄つきで作る。値は `pm set` で入れる |
+| `pm add 名前 --category db\|server\|wifi` | データベース・サーバー・Wi-Fi の項目を作る。パスワードを聞き、ホストなどの欄は `pm set` で入れる |
+| `pm read pm://DB/connection-url` | データベースの項目から `postgres://ユーザー:パスワード@ホスト:ポート/名前` の形の接続URLを作って出す。`.env` の `DATABASE_URL` にそのまま使える |
 | `pm set 項目 フィールド` | フィールドの値を変える（標準入力か端末から） |
 | `pm rm 項目` | アーカイブに移す（`--permanent` で完全に消す） |
 | `pm otp import` | 標準入力の `otpauth://` と、Google 認証システムの書き出し（`otpauth-migration://`）を取り込む。名前が合うログインに入れ、なければ新しく作る（`--dry-run` で確かめるだけ） |

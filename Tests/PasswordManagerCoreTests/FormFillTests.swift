@@ -71,6 +71,44 @@ final class FormFillTests: XCTestCase {
         XCTAssertEqual(saved.expiresAt, Date(timeIntervalSince1970: 1_893_456_000))
     }
 
+    func testDatabaseConnectionURL() {
+        var item = Item(category: .database, title: "Dummy DB", username: "dummy-user", password: "dummy-pass@x/y",
+                        customFields: ItemTemplate.customFields(for: .database))
+        XCTAssertNil(item.databaseURL)
+        item.customFields[0].value = "PostgreSQL"
+        item.customFields[1].value = "db.example.com"
+        item.customFields[2].value = "5432"
+        item.customFields[3].value = "dummy_db"
+        XCTAssertEqual(item.databaseURL, "postgres://dummy-user:dummy-pass%40x%2Fy@db.example.com:5432/dummy_db")
+        XCTAssertEqual(item.value(forField: "connection-url"), item.databaseURL)
+        XCTAssertEqual(item.subtitle, "PostgreSQL db.example.com")
+        item.customFields[0].value = "MariaDB"
+        item.customFields[2].value = "dummy-port"
+        item.password = ""
+        XCTAssertEqual(item.databaseURL, "mysql://dummy-user@db.example.com/dummy_db")
+        XCTAssertTrue(item.autofillFields.isEmpty)
+        XCTAssertNil(Item(category: .login, title: "Login").databaseURL)
+    }
+
+    func testServerAndWiFi() {
+        var server = Item(category: .server, title: "Dummy server", username: "dummy-admin", password: "dummy-pass",
+                          customFields: ItemTemplate.customFields(for: .server))
+        server.customFields[0].value = "203.0.113.10"
+        XCTAssertEqual(server.subtitle, "203.0.113.10")
+        XCTAssertNil(server.wifiQRPayload)
+
+        var wifi = Item(category: .wifi, title: "Dummy home Wi-Fi", password: "dummy;pass:1",
+                        customFields: ItemTemplate.customFields(for: .wifi))
+        XCTAssertNil(wifi.wifiQRPayload)
+        wifi.customFields[0].value = "dummy,net"
+        XCTAssertEqual(wifi.subtitle, "dummy,net")
+        XCTAssertEqual(wifi.wifiQRPayload, "WIFI:T:WPA;S:dummy\\,net;P:dummy\\;pass\\:1;;")
+        wifi.customFields[1].value = "wep"
+        XCTAssertTrue(wifi.wifiQRPayload?.hasPrefix("WIFI:T:WEP;") == true)
+        wifi.password = ""
+        XCTAssertEqual(wifi.wifiQRPayload, "WIFI:T:nopass;S:dummy\\,net;;")
+    }
+
     func testAgentListsAndFillsForms() throws {
         let login = Item(category: .login, title: "Shop", username: "dummy-user", password: "dummy-pass", urls: ["https://shop.example.com"])
         let contents = VaultContents(items: [login, card(), identity()])
