@@ -200,6 +200,34 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.outData, cert)
     }
 
+    func testExpiryDates() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Dummy token", "--category", "api", "--expires", "1970-01-10", answers: [pw], stdin: "dummy-token\n"), 0, h.err)
+        XCTAssertEqual(h.run("add", "Dummy far", "--category", "api", "--expires", "1971-01-10", answers: [pw], stdin: "dummy-far\n"), 0, h.err)
+        XCTAssertEqual(h.run("add", "Bad date", "--category", "api", "--expires", "1970-13-01", answers: [pw], stdin: "dummy\n"), 2)
+        XCTAssertTrue(h.err.contains("YYYY-MM-DD"))
+
+        XCTAssertEqual(h.run("expiring", answers: [pw]), 0, h.err)
+        let lines = h.out.split(separator: "\n")
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertTrue(lines[0].hasPrefix("1970-01-10\tあと"))
+        XCTAssertTrue(lines[0].contains("\tDummy token\t"))
+
+        XCTAssertEqual(h.run("expire", "dummy token", "1969-12-01", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("Dummy token の期限を 1969-12-01（期限切れ）"))
+        XCTAssertEqual(h.run("expiring", "--days", "400", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.split(separator: "\n").map { $0.split(separator: "\t")[2] }, ["Dummy token", "Dummy far"])
+        XCTAssertTrue(h.out.hasPrefix("1969-12-01\t期限切れ\t"))
+
+        XCTAssertEqual(h.run("expire", "Dummy token", "none", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("expire", "Dummy far", "none", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("expiring", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("ない"))
+        XCTAssertEqual(h.run("expire", "Dummy token", "soon"), 2)
+        XCTAssertEqual(h.run("expiring", "--days", "-1"), 2)
+    }
+
     func testFileComesFromTheAppWhenUnlocked() throws {
         let h = try initialized()
         let agent = FakeAgent(AgentResponse(status: .ok, file: AgentFile(name: ".env", data: Data("dummy-from-app".utf8))))

@@ -36,6 +36,7 @@ cp dist/pm /usr/local/bin/pm
 - 保管庫のファイルが前に開いたものより古くなっていたら（同期やバックアップで戻ったとき）、開く前に知らせる
 - メニューバーの鍵アイコンから、クイックアクセスとパスワードの生成を使える
 - 「SSH キー」の項目の鍵を、SSH エージェントとして `ssh` と `git` に使わせる（設定で入れたときだけ）。秘密鍵は保管庫から出ない。設定は [docs/ssh.md](docs/ssh.md)
+- トークンや証明書に期限を付けると、切れる14日前から Watchtower が知らせる。`pm expiring` でも一覧できる
 - 証明書や `.env` などのファイルを、どの項目にも添付できる（「書類」の項目も作れる）。説明は [docs/documents.md](docs/documents.md)
 - 「設定 > セキュリティ > pm コマンドと Chrome 拡張からこのアプリの保管庫を使う」を入れると、アプリが開いている間は `pm get`・`pm read`・`pm run` がマスターパスワードを聞かない。ターミナルごとに最初の1回だけ Touch ID かログインパスワードで許可する
 
@@ -82,6 +83,7 @@ pm get GitHub --field otp                                      # ワンタイム
 pm add "GitHub SSH" --category ssh --generate                   # Ed25519 の鍵を作り、公開鍵を出す
 pm add "myapp 証明書" --category document --file server.pem     # ファイルごと保管する
 pm file "myapp 証明書" --out server.pem                          # ファイルを書き出す（0600）
+pm expire "GitHub token" 2027-03-01                            # 期限を付ける（none で外す）
 pm gen --length 32                                             # 保存せずに作るだけ
 ```
 

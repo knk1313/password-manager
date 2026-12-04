@@ -74,6 +74,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var passwordChangedAt: Date?
     public var passwordHistory: [PasswordHistoryEntry]
     public var archivedAt: Date?
+    public var expiresAt: Date?
     public var attachments: [Attachment]
 
     public static let maxHistory = 20
@@ -95,6 +96,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         passwordChangedAt: Date? = nil,
         passwordHistory: [PasswordHistoryEntry] = [],
         archivedAt: Date? = nil,
+        expiresAt: Date? = nil,
         attachments: [Attachment] = []
     ) {
         self.id = id
@@ -113,6 +115,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.passwordChangedAt = passwordChangedAt ?? (password.isEmpty ? nil : createdAt)
         self.passwordHistory = passwordHistory
         self.archivedAt = archivedAt
+        self.expiresAt = expiresAt
         self.attachments = attachments
     }
 
@@ -134,6 +137,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         passwordChangedAt = try container.decodeIfPresent(Date.self, forKey: .passwordChangedAt)
         passwordHistory = try container.decode([PasswordHistoryEntry].self, forKey: .passwordHistory)
         archivedAt = try container.decodeIfPresent(Date.self, forKey: .archivedAt)
+        expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
         attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     }
 
@@ -197,6 +201,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         tags = Array(Set(edited.tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })).sorted()
         favorite = edited.favorite
         attachments = edited.attachments
+        expiresAt = edited.expiresAt
         updatedAt = date
     }
 }

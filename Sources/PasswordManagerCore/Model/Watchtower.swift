@@ -5,13 +5,18 @@ public struct WatchtowerReport: Equatable, Sendable {
     public var reused: [[UUID]] = []
     public var unsecuredWebsites: [UUID] = []
     public var compromised: [UUID] = []
+    public var expired: [UUID] = []
+    public var expiringSoon: [UUID] = []
+    public var expiryText: [UUID: String] = [:]
 
     public var issueCount: Int {
-        Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised).count
+        Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised + expired + expiringSoon).count
     }
 
     public func issues(for id: UUID) -> [String] {
         var out: [String] = []
+        if expired.contains(id) { out.append("期限切れ" + (expiryText[id].map { "（\($0)）" } ?? "")) }
+        if expiringSoon.contains(id) { out.append("期限が近い" + (expiryText[id].map { "（\($0)）" } ?? "")) }
         if compromised.contains(id) { out.append("漏えいしたパスワード") }
         if reused.contains(where: { $0.contains(id) }) { out.append("使い回し") }
         if weak.contains(id) { out.append("弱いパスワード") }
@@ -21,9 +26,22 @@ public struct WatchtowerReport: Equatable, Sendable {
 }
 
 public enum Watchtower {
-    public static func analyze(_ items: [Item], compromisedPasswords: Set<String> = []) -> WatchtowerReport {
+    public static func analyze(_ items: [Item], compromisedPasswords: Set<String> = [], now: Date = Date()) -> WatchtowerReport {
         var report = WatchtowerReport()
         let active = items.filter { !$0.isArchived }
+        for item in active.sorted(by: { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }) {
+            guard let expiry = item.expiresAt else { continue }
+            switch Expiry.status(of: expiry, at: now) {
+            case .expired:
+                report.expired.append(item.id)
+            case .soon(let days):
+                report.expiringSoon.append(item.id)
+                report.expiryText[item.id] = "あと\(days)日"
+            default:
+                continue
+            }
+            if report.expiryText[item.id] == nil { report.expiryText[item.id] = Expiry.format(expiry) }
+        }
         var byPassword: [String: [UUID]] = [:]
         for item in active where !item.password.isEmpty && item.category != .secureNote && item.category != .sshKey {
             byPassword[item.password, default: []].append(item.id)
