@@ -529,6 +529,32 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(agent.requests.last?.command, "Claude Code から pm run node")
     }
 
+    func testListingUsesTheAppWithoutValues() throws {
+        let h = try initialized()
+        var contents = VaultContents()
+        contents.add(Item(category: .apiCredential, title: "Dummy API", customFields: [CustomField(label: "API_KEY", value: "dummy-secret-key")]))
+        let agent = FakeAgent(AgentResponse(status: .ok, contents: contents.withoutSecrets()))
+        h.agent = agent
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("ls", "--json"), 0, h.err)
+        XCTAssertTrue(h.out.contains("Dummy API"))
+        XCTAssertEqual(agent.requests.last?.kind, .metadata)
+        XCTAssertEqual(agent.requests.last?.command, "Claude Code から pm ls")
+        XCTAssertEqual(h.run("ref", "Dummy API"), 0, h.err)
+        XCTAssertEqual(h.out, "API_KEY\tpm://Dummy API/API_KEY\n")
+        XCTAssertEqual(h.run("ref", "Dummy API", "API_KEY"), 0, h.err)
+        XCTAssertEqual(h.out, "pm://Dummy API/API_KEY\n")
+        XCTAssertEqual(h.run("get", "Dummy API", "--json"), 0, h.err)
+        XCTAssertTrue(h.out.contains("pm://Dummy API/API_KEY"))
+        XCTAssertFalse(h.out.contains("dummy-secret"))
+        XCTAssertFalse(h.out.contains("concealed"))
+
+        agent.response = AgentResponse(status: .locked)
+        XCTAssertEqual(h.run("ls", answers: [pw]), 0, h.err)
+        agent.response = AgentResponse(status: .denied, message: "許可されなかった")
+        XCTAssertEqual(h.run("ls"), 1)
+    }
+
     func testAgentRunsWithEnvFile() throws {
         let h = try initialized()
         let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-a", nil]))

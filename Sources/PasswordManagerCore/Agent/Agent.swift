@@ -18,6 +18,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case passkeyGet
         case passkeyCreate
         case copyCode
+        case metadata
     }
 
     public var version: Int
@@ -131,6 +132,7 @@ public struct AgentResponse: Codable, Equatable, Sendable {
     public var passkeys: [PasskeyChoice]?
     public var passkeyCredential: PasskeyCredential?
     public var errorName: String?
+    public var contents: VaultContents?
 
     public init(
         status: Status,
@@ -142,7 +144,8 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         fields: [String: String]? = nil,
         passkeys: [PasskeyChoice]? = nil,
         passkeyCredential: PasskeyCredential? = nil,
-        errorName: String? = nil
+        errorName: String? = nil,
+        contents: VaultContents? = nil
     ) {
         self.status = status
         self.values = values
@@ -154,12 +157,15 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         self.passkeys = passkeys
         self.passkeyCredential = passkeyCredential
         self.errorName = errorName
+        self.contents = contents
     }
 
     public static func answering(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
         switch request.kind ?? .resolve {
         case .resolve:
             return resolving(request, in: contents, at: date)
+        case .metadata:
+            return AgentResponse(status: .ok, contents: contents.withoutSecrets())
         case .list:
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")
