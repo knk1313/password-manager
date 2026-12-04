@@ -47,6 +47,13 @@
         "default": "Ctrl+Shift+X",
         "mac": "Command+Shift+X"
       }
+    },
+    "fill-login": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "このページのログインを入れる（合う項目が1つのとき）"
     }
   }
 }

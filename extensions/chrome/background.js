@@ -1,3 +1,5 @@
+import { fillPage } from "./fill.js";
+
 const HOST = "com.knk1313.password_manager";
 const KINDS = new Set(["passkeyList", "passkeyGet", "passkeyCreate"]);
 
@@ -24,5 +26,39 @@ if (globalThis.chrome?.runtime?.onMessage) {
         sendResponse({ status: "locked", message: "Password Manager アプリを開いて、設定で Chrome 拡張を使えるようにする" }),
       );
     return true;
+  });
+}
+
+export function pickLogin(items) {
+  const usable = (items ?? []).filter((item) => !item.signInWith);
+  return usable.length === 1 && (items ?? []).length === 1 ? usable[0] : null;
+}
+
+export async function fillActiveTab(api) {
+  const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url || !/^https?:\/\//.test(tab.url)) return "page";
+  const list = await api.runtime.sendNativeMessage(HOST, { kind: "list", url: tab.url });
+  if (list?.status !== "ok") return list?.status ?? "error";
+  const item = pickLogin(list.items);
+  if (!item) return list.items?.length ? "choose" : "none";
+  const response = await api.runtime.sendNativeMessage(HOST, { kind: "fill", url: tab.url, itemID: item.id });
+  if (response?.status !== "ok" || !response.credentials) return response?.status ?? "error";
+  const [result] = await api.scripting.executeScript({
+    target: { tabId: tab.id, frameIds: [0] },
+    func: fillPage,
+    args: [new URL(tab.url).origin, response.credentials],
+  });
+  return result?.result?.filled?.length ? "filled" : "nofield";
+}
+
+export async function onFillCommand(api) {
+  const outcome = await fillActiveTab(api).catch(() => "error");
+  if (outcome !== "filled") await api.action.openPopup?.().catch(() => {});
+  return outcome;
+}
+
+if (globalThis.chrome?.commands?.onCommand) {
+  chrome.commands.onCommand.addListener((command) => {
+    if (command === "fill-login") onFillCommand(chrome);
   });
 }
