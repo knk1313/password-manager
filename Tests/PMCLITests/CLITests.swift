@@ -602,6 +602,27 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(store.load().entries.isEmpty)
     }
 
+    func testAgentsCannotUseClosedFolders() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("folder", "create", "Private", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("add", "Bank", "--category", "api", "--folder", "Private", answers: [pw], stdin: "dummy-bank-token"), 0, h.err)
+        XCTAssertEqual(h.run("folder", "agents", "Private", "off", answers: [pw]), 0, h.err)
+        h.run("folder", answers: [pw])
+        XCTAssertTrue(h.out.contains("Private\t1\tautofill\tno-agents"), h.out)
+
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("folder", "agents", "Private", "on", answers: [pw]), 3)
+        XCTAssertNotEqual(h.run("set", "Private/Bank", "password", answers: [pw], stdin: "dummy-other\n"), 0)
+        XCTAssertTrue(h.err.contains("エージェントに使わせないフォルダ「Private」"), h.err)
+
+        let agent = FakeAgent(AgentResponse(status: .denied, message: "「Bank」はエージェントに使わせないフォルダ「Private」にある"))
+        h.agent = agent
+        XCTAssertNotEqual(h.run("ask", "Bank", "password"), 0)
+        XCTAssertEqual(agent.requests.last?.agent, "Claude Code")
+        h.processEnvironment["CLAUDECODE"] = nil
+        XCTAssertEqual(h.run("folder", "agents", "Private", "on", answers: [pw]), 0, h.err)
+    }
+
     func testSetAndAskGoThroughTheApp() throws {
         let h = try initialized()
         let agent = FakeAgent(AgentResponse(status: .ok, values: ["pm://Stripe/KEY"], message: "Stripe を作って KEY を保存した"))
@@ -772,7 +793,7 @@ final class CLITests: XCTestCase {
         h.run("ls", "--folder", "Work", answers: [pw])
         XCTAssertEqual(h.out.split(separator: "\n").map { $0.split(separator: "\t")[0] }, ["GitHub", "NPM"])
         h.run("folder", answers: [pw])
-        XCTAssertEqual(h.out, "個人\t1\tautofill\nWork\t2\tno-autofill\n")
+        XCTAssertEqual(h.out, "個人\t1\tautofill\tagents\nWork\t2\tno-autofill\tagents\n")
 
         XCTAssertEqual(h.run("folder", "rm", "Work", answers: [pw]), 1)
         XCTAssertEqual(h.run("mv", "GitHub", "個人", answers: [pw]), 1)
@@ -783,7 +804,7 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("folder", "rm", "Job", answers: [pw]), 0, h.err)
         XCTAssertEqual(h.run("folder", "rm", "個人", answers: [pw]), 1)
         h.run("folder", answers: [pw])
-        XCTAssertEqual(h.out, "個人\t2\tautofill\n")
+        XCTAssertEqual(h.out, "個人\t2\tautofill\tagents\n")
     }
 
     func testRemoveMovesToTrashOrArchive() throws {

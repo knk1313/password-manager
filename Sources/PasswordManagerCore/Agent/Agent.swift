@@ -34,6 +34,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     public var passkey: PasskeyRequest?
     public var value: String?
     public var create: Bool?
+    public var agent: String?
 
     public init(references: [String], command: String) {
         self.version = 1
@@ -78,6 +79,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         name = try container.decodeIfPresent(String.self, forKey: .name)
         credentials = try container.decodeIfPresent(AgentCredentials.self, forKey: .credentials)
         passkey = try container.decodeIfPresent(PasskeyRequest.self, forKey: .passkey)
+        agent = try container.decodeIfPresent(String.self, forKey: .agent)
         value = try container.decodeIfPresent(String.self, forKey: .value)
         create = try container.decodeIfPresent(Bool.self, forKey: .create)
     }
@@ -171,7 +173,9 @@ public struct AgentResponse: Codable, Equatable, Sendable {
         self.contents = contents
     }
 
-    public static func answering(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
+    public static func answering(_ request: AgentRequest, in vault: VaultContents, at date: Date = Date()) -> AgentResponse {
+        if let refusal = vault.agentRefusal(for: request) { return refusal }
+        let contents = request.agent == nil ? vault : vault.forAgents()
         switch request.kind ?? .resolve {
         case .resolve:
             return resolving(request, in: contents, at: date)
