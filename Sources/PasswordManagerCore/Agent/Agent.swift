@@ -85,6 +85,15 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     }
 }
 
+extension AgentRequest {
+    public var readsValues: Bool {
+        switch kind ?? .resolve {
+        case .resolve, .fill, .fillForm, .file, .copyCode, .passkeyGet: return true
+        case .metadata, .list, .listForms, .save, .passkeyList, .passkeyCreate, .store, .ask: return false
+        }
+    }
+}
+
 public struct AgentFile: Codable, Equatable, Sendable {
     public var name: String
     public var data: Data

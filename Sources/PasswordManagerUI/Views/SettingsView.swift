@@ -144,7 +144,7 @@ struct SecuritySettings: View {
                     HStack {
                         Text(model.cliAgentGrants.isEmpty
                              ? "許可しているターミナル・ブラウザーはありません"
-                             : "許可しているもの: \(model.cliAgentGrants.map(\.session.name).sorted().joined(separator: ", "))")
+                             : "許可しているもの: \(model.cliAgentGrants.map(grantLabel).sorted().joined(separator: ", "))")
                         Spacer()
                         Button("許可を取り消す") { model.revokeAgentGrants() }
                             .disabled(model.cliAgentGrants.isEmpty)
@@ -156,7 +156,7 @@ struct SecuritySettings: View {
             } header: {
                 Text("pm コマンドと Chrome 拡張")
             } footer: {
-                Text("アプリが開いている間は、ターミナルや Chrome ごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run と Chrome 拡張がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。")
+                Text("アプリが開いている間は、ターミナルや Chrome ごとに Touch ID かログインパスワードで1回許可すると、pm get・read・run と Chrome 拡張がマスターパスワードなしで動きます。10分使わないか12時間たつか、ロックすると許可は消えます。AI エージェントの中からは許可した項目の値だけを使え、別の項目の値にはもう一度許可が要ります。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -253,6 +253,11 @@ struct SecuritySettings: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    func grantLabel(_ grant: AgentGrant) -> String {
+        guard let titles = model.agentGrantItemTitles(grant) else { return grant.session.name }
+        return grant.session.name + "（" + (titles.isEmpty ? "値はまだ使っていない" : titles.joined(separator: "・")) + "）"
     }
 }
 

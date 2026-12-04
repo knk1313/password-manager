@@ -63,6 +63,7 @@ public struct AgentGrant: Equatable, Sendable {
     public var session: TerminalSession
     public var grantedAt: Date
     public var lastUsed: Date
+    public var items: Set<UUID>? = nil
 }
 
 @MainActor
@@ -1191,7 +1192,10 @@ public final class AppModel: ObservableObject {
 
     public func handleAgentRequest(_ request: AgentRequest, from peer: AgentPeer) async -> AgentResponse {
         guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
-        let terminal = terminalSession(peer)
+        let shell = terminalSession(peer)
+        let terminal = request.agent.map {
+            TerminalSession(key: shell.key + AppModel.agentGrantSuffix, name: "\(shell.name)（\(String($0.prefix(40)))）")
+        } ?? shell
         let response = await answerAgentRequest(request, terminal: terminal)
         recordAgentActivity(request, response: response, terminal: terminal)
         return response
@@ -1220,7 +1224,8 @@ public final class AppModel: ObservableObject {
     }
 
     func answerAgentRequest(_ request: AgentRequest, terminal: TerminalSession) async -> AgentResponse {
-        if !hasValidGrant(terminal.key) {
+        let fresh = !hasValidGrant(terminal.key)
+        if fresh {
             let purpose: String
             switch request.kind {
             case .save: purpose = "からログインを保管庫に保存する"
@@ -1240,6 +1245,9 @@ public final class AppModel: ObservableObject {
         let date = now()
         agentGrants[terminal.key]?.lastUsed = date
         if let refusal = contents.agentRefusal(for: request) { return refusal }
+        if request.agent != nil, let refusal = await scopeAgentGrant(request, terminal: terminal, fresh: fresh) {
+            return refusal
+        }
         if request.kind == .save {
             return saveFromAgent(request, at: date)
         }
@@ -1337,6 +1345,32 @@ public final class AppModel: ObservableObject {
         }
         guard phase == .unlocked else { return AgentResponse(status: .locked) }
         return saveFromAgent(stored, at: now()) { AgentResponse.storing(stored, in: &$0, at: $1) }
+    }
+
+    public static let agentGrantSuffix = "#agent"
+
+    func scopeAgentGrant(_ request: AgentRequest, terminal: TerminalSession, fresh: Bool) async -> AgentResponse? {
+        let used = request.readsValues ? contents.referencedItems(of: request) : []
+        if fresh || agentGrants[terminal.key]?.items == nil {
+            agentGrants[terminal.key]?.items = Set(used.map(\.id))
+            return nil
+        }
+        let allowed = agentGrants[terminal.key]?.items ?? []
+        let added = used.filter { !allowed.contains($0.id) }
+        guard !added.isEmpty else { return nil }
+        let titles = added.map { "「\($0.title)」" }.joined()
+        do {
+            try await biometrics.authorize(reason: "\(terminal.name) が新しく\(titles)の値を使う")
+        } catch {
+            return AgentResponse(status: .denied, message: "\(titles)を使うのは Password Manager で許可されなかった。許可した項目はこれまでどおり使える")
+        }
+        guard phase == .unlocked, agentGrants[terminal.key] != nil else { return AgentResponse(status: .locked) }
+        agentGrants[terminal.key]?.items?.formUnion(added.map(\.id))
+        return nil
+    }
+
+    public func agentGrantItemTitles(_ grant: AgentGrant) -> [String]? {
+        grant.items.map { ids in ids.compactMap { contents.item(id: $0)?.title }.sorted() }
     }
 
     func hasValidGrant(_ key: String) -> Bool {
