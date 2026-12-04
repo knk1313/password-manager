@@ -135,6 +135,8 @@ public struct CLI {
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
+      pm env mount .env [--item 名前]          .env を名前付きパイプにし、アプリが読むたびに値を渡す（--item で値を保管庫に移す）
+      pm env unmount .env | ls                マウントを外して参照だけのファイルに戻す / 一覧を出す
       pm otp import [--dry-run]               otpauth:// や認証アプリの書き出し（otpauth-migration://）を標準入力から取り込む
       pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
       pm export --format csv|json [--out F] [--force]
@@ -193,6 +195,7 @@ public struct CLI {
             case "run": return try cmdRun(rest)
             case "plugin": return try cmdPlugin(rest)
             case "scan": try cmdScan(rest)
+            case "env": try cmdEnv(rest)
             case "otp": try cmdOTP(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
@@ -695,6 +698,139 @@ public struct CLI {
         }
     }
 
+    var envMountListURL: URL {
+        env.store.url.deletingLastPathComponent().appendingPathComponent(EnvMountList.fileName)
+    }
+
+    func cmdEnv(_ args: [String]) throws {
+        let usage = "使い方: pm env mount .env [--item 名前] [--force] | unmount .env | ls"
+        guard let sub = args.first else { throw UsageError(message: usage) }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "mount": try cmdEnvMount(rest)
+        case "unmount": try cmdEnvUnmount(rest)
+        case "ls":
+            guard let data = try? Data(contentsOf: envMountListURL) else {
+                env.writeErr("マウントした .env はない\n")
+                return
+            }
+            for path in EnvMountList.decode(data) {
+                let state: String
+                switch EnvMountFile.kind(of: path) {
+                case .pipe: state = "パイプ"
+                case .missing: state = "ない"
+                case .regular: state = "ふつうのファイルに戻っている"
+                case .other: state = "パイプでない"
+                }
+                env.writeOut("\(path)\t\(state)\n")
+            }
+        default: throw UsageError(message: usage)
+        }
+    }
+
+    func cmdEnvMount(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["item"], flags: ["force"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "pm env mount には .env のパスを1つ渡す") }
+        let path = EnvMountFile.standardPath(parsed.positionals[0])
+        switch EnvMountFile.kind(of: path) {
+        case .regular: break
+        case .pipe: throw UsageError(message: EnvMountError.alreadyMounted(path).localizedDescription)
+        default: throw UsageError(message: EnvMountError.notRegularFile(path).localizedDescription)
+        }
+        guard let data = FileManager.default.contents(atPath: path), data.count <= SecretScanner.maxFileBytes else {
+            throw UsageError(message: "\(path) を読めない")
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        let vars: [EnvVar]
+        do {
+            vars = try EnvFile.parse(text)
+        } catch let error as EnvFileError {
+            throw UsageError(message: "\(path): \(error.localizedDescription)")
+        }
+        let title = parsed.value("item")
+        if title == nil {
+            let plain = SecretScanner.scan(text: text, path: path)
+            if !plain.isEmpty {
+                throw UsageError(message: "平文の秘密らしい値がある（\(plain.map(\.key).joined(separator: ", "))）。--item 名前 を付けると保管庫に移してからマウントする")
+            }
+        }
+        let (session, _) = try unlock()
+        var template: [String] = []
+        var stored = 0
+        try session.modify { contents in
+            if contents.envMounts.contains(where: { $0.path == path }) {
+                throw UsageError(message: EnvMountError.alreadyMounted(path).localizedDescription)
+            }
+            if let title {
+                var item: Item
+                var isNew = false
+                do {
+                    item = try contents.find(title)
+                } catch VaultError.itemNotFound {
+                    item = Item(category: .apiCredential, title: title, createdAt: env.now())
+                    isNew = true
+                }
+                let conflicts = vars.filter { v in
+                    !v.value.isEmpty && !SecretReference.isReference(v.value) && item.customFields.contains { $0.label == v.key }
+                }
+                if !conflicts.isEmpty && !parsed.has("force") {
+                    throw UsageError(message: "\(title) にすでにあるフィールド（上書きするなら --force）: \(conflicts.map(\.key).joined(separator: ", "))")
+                }
+                for v in vars {
+                    if v.value.isEmpty || SecretReference.isReference(v.value) {
+                        template.append("\(v.key)=\(EnvMountFile.quote(v.value))")
+                        continue
+                    }
+                    if let index = item.customFields.firstIndex(where: { $0.label == v.key }) {
+                        item.customFields[index].value = v.value
+                    } else {
+                        item.customFields.append(CustomField(label: v.key, value: v.value))
+                    }
+                    stored += 1
+                    template.append("\(v.key)=\(SecretReference(item: title, field: v.key))")
+                }
+                if isNew { contents.add(item) }
+                try contents.update(item, at: env.now())
+            } else {
+                template = vars.map { "\($0.key)=\(EnvMountFile.quote($0.value))" }
+            }
+            contents.envMounts.append(EnvMount(path: path, template: template.joined(separator: "\n") + "\n", createdAt: env.now()))
+        }
+        try env.writeNewFile(envMountListURL.path, try EnvMountList.encode(session.contents.envMounts), true)
+        do {
+            try FileManager.default.removeItem(atPath: path)
+            try EnvMountFile.makePipe(at: path)
+        } catch {
+            try? env.writeNewFile(path, Data((template.joined(separator: "\n") + "\n").utf8), true)
+            throw UsageError(message: "\(error.localizedDescription)。\(path) には参照だけを書いた。pm env unmount \(parsed.positionals[0]) で登録を外せる")
+        }
+        if let title { env.writeErr("\(stored)件を \(title) に移した\n") }
+        env.writeErr("\(path) を名前付きパイプにした。アプリのロックを解除しているあいだ、読むたびに値を渡す（最初の1回は Touch ID で許可する）\n")
+    }
+
+    func cmdEnvUnmount(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "pm env unmount には .env のパスを1つ渡す") }
+        let path = EnvMountFile.standardPath(parsed.positionals[0])
+        let (session, _) = try unlock()
+        var removed: EnvMount?
+        try session.modify { contents in
+            guard let index = contents.envMounts.firstIndex(where: { $0.path == path }) else {
+                throw UsageError(message: EnvMountError.notMounted(path).localizedDescription)
+            }
+            removed = contents.envMounts.remove(at: index)
+        }
+        try env.writeNewFile(envMountListURL.path, try EnvMountList.encode(session.contents.envMounts), true)
+        switch EnvMountFile.kind(of: path) {
+        case .pipe, .missing:
+            if EnvMountFile.kind(of: path) == .pipe { try FileManager.default.removeItem(atPath: path) }
+            try env.writeNewFile(path, Data((removed?.template ?? "").utf8), true)
+            env.writeErr("\(path) をふつうのファイルに戻した。中身は pm:// の参照で、pm run -- コマンド で使える\n")
+        default:
+            env.writeErr("登録を外した。\(path) はパイプでないので、そのままにした\n")
+        }
+    }
+
     func cmdImportEnv(_ args: [String]) throws {
         let parsed = try parseArguments(args, values: ["item"], flags: ["force"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "import-env には .env のパスを1つ渡す") }
@@ -702,6 +838,9 @@ public struct CLI {
             throw UsageError(message: "--item で取り込み先の項目名を決める（例: --item myapp）")
         }
         let path = parsed.positionals[0]
+        if EnvMountFile.kind(of: path) == .pipe {
+            throw UsageError(message: "\(path) はマウントした .env。pm env unmount で戻してから取り込む")
+        }
         let vars = try EnvFile.parse(env.readFile(path))
         let (session, _) = try unlock()
         var lines: [String] = []

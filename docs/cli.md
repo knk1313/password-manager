@@ -20,6 +20,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
 | `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |
 | `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |
+| `pm env mount .env [--item 名前]` / `unmount` / `ls` | `.env` を名前付きパイプにして、アプリが値を渡す。[env.md](env.md) |
 | `pm scan [DIR...] [--vault]` | `.env` と `.npmrc` に平文で残ったトークンを探す。値は先頭の数文字だけ出す |
 | `pm plugin list` / `pm plugin clear 名前` | シェルプラグインの一覧を出す / 外す。[plugins.md](plugins.md) |
 

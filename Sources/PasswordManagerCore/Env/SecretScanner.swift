@@ -138,7 +138,7 @@ public enum SecretScanner {
         var candidates: [URL] = []
         var isDirectory: ObjCBool = false
         if manager.fileExists(atPath: directory.path, isDirectory: &isDirectory), !isDirectory.boolValue {
-            candidates = [directory]
+            if EnvMountFile.kind(of: directory.path) == .regular { candidates = [directory] }
         } else if let enumerator = manager.enumerator(at: directory, includingPropertiesForKeys: keys, options: [], errorHandler: { url, _ in
             result.unreadable.append(url.path)
             return true

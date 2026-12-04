@@ -66,8 +66,12 @@ public final class AppModel: ObservableObject {
         case unlocked
     }
 
-    @Published public private(set) var phase: Phase
-    @Published public private(set) var contents = VaultContents()
+    @Published public private(set) var phase: Phase {
+        didSet { syncEnvMounts() }
+    }
+    @Published public private(set) var contents = VaultContents() {
+        didSet { syncEnvMounts() }
+    }
     @Published public var sidebar: SidebarSelection? = .all
     @Published public var selectedItemID: UUID?
     @Published public var searchText = ""
@@ -635,9 +639,68 @@ public final class AppModel: ObservableObject {
         })
         updateAgentServer()
         updateSSHAgentServer()
+        refreshEnvMounts()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkIdle() }
+            Task { @MainActor in
+                self?.checkIdle()
+                self?.refreshEnvMounts()
+            }
         }
+    }
+
+    lazy var envMountService = EnvMountService(authorize: { [weak self] mount in
+        let done = DispatchSemaphore(value: 0)
+        let answer = EnvMountAnswer()
+        Task { @MainActor in
+            defer { done.signal() }
+            guard let self, self.phase == .unlocked else { return }
+            let name = (mount.path as NSString).abbreviatingWithTildeInPath
+            do {
+                try await self.biometrics.authorize(reason: "\(name) を読むアプリに値を渡す")
+                answer.allowed = true
+            } catch {}
+        }
+        done.wait()
+        return answer.allowed
+    })
+
+    public var envMountListURL: URL {
+        store.url.deletingLastPathComponent().appendingPathComponent(EnvMountList.fileName)
+    }
+
+    func syncEnvMounts() {
+        envMountService.update(phase == .unlocked ? contents : nil)
+    }
+
+    public func refreshEnvMounts() {
+        let listed = (try? Data(contentsOf: envMountListURL)).map(EnvMountList.decode) ?? []
+        if phase == .unlocked {
+            if Set(listed) != Set(contents.envMounts.map(\.path)) {
+                reloadFromDisk()
+            }
+            envMountService.refresh()
+        } else {
+            envMountService.serveWhileLocked(listed)
+        }
+    }
+
+    public func unmountEnv(_ path: String) {
+        guard let mount = contents.envMounts.first(where: { $0.path == path }) else { return }
+        mutate { contents in
+            contents.envMounts.removeAll { $0.path == path }
+        }
+        guard !contents.envMounts.contains(where: { $0.path == path }) else { return }
+        do {
+            let list = try EnvMountList.encode(contents.envMounts)
+            FileManager.default.createFile(atPath: envMountListURL.path, contents: list, attributes: [.posixPermissions: 0o600])
+            if EnvMountFile.kind(of: path) == .pipe {
+                try FileManager.default.removeItem(atPath: path)
+                FileManager.default.createFile(atPath: path, contents: Data(mount.template.utf8), attributes: [.posixPermissions: 0o600])
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        envMountService.refresh()
     }
 
     func checkIdle() {
@@ -850,3 +913,7 @@ public final class AppModel: ObservableObject {
 }
 
 struct AgentSaveRejected: Error {}
+
+final class EnvMountAnswer: @unchecked Sendable {
+    var allowed = false
+}
