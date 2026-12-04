@@ -7,6 +7,8 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     case secureNote
     case sshKey
     case document
+    case creditCard
+    case identity
 
     public var id: String { rawValue }
 
@@ -18,6 +20,8 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .secureNote: return "セキュアノート"
         case .sshKey: return "SSH キー"
         case .document: return "書類"
+        case .creditCard: return "クレジットカード"
+        case .identity: return "個人情報"
         }
     }
 
@@ -29,6 +33,8 @@ public enum ItemCategory: String, Codable, CaseIterable, Identifiable, Sendable 
         case .secureNote: return "note.text"
         case .sshKey: return "terminal"
         case .document: return "doc"
+        case .creditCard: return "creditcard"
+        case .identity: return "person.text.rectangle"
         }
     }
 }
@@ -148,6 +154,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var subtitle: String {
+        if let summary = formSummary { return summary }
         if !username.isEmpty { return username }
         if let host = primaryURL?.host { return host }
         return category.displayName
@@ -202,6 +209,9 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         favorite = edited.favorite
         attachments = edited.attachments
         expiresAt = edited.expiresAt
+        if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {
+            expiresAt = expiry.firstDayAfter
+        }
         updatedAt = date
     }
 }

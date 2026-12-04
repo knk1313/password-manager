@@ -597,6 +597,20 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("ls", answers: [newPassword]), 0)
     }
 
+    func testCardsAndIdentitiesStartWithTemplateFields() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Dummy card", "--category", "card", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("名義・カード番号・有効期限・セキュリティコード"), h.err)
+        XCTAssertEqual(h.run("set", "Dummy card", "カード番号", answers: [pw], stdin: "4242 4242 4242 4242"), 0, h.err)
+        XCTAssertEqual(h.run("set", "Dummy card", "有効期限", answers: [pw], stdin: "12/29"), 0, h.err)
+        XCTAssertEqual(h.run("get", "Dummy card", "--field", "カード番号", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.trimmingCharacters(in: .newlines), "4242 4242 4242 4242")
+
+        XCTAssertEqual(h.run("add", "Dummy home", "--category", "identity", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("姓・名・メール"), h.err)
+        XCTAssertEqual(h.run("add", "Bad", "--category", "dummy-kind"), 2)
+    }
+
     func testShellPluginsPassTokensToKnownCLIs() throws {
         let h = try initialized()
         let configURL = h.directory.appendingPathComponent("plugins.json")

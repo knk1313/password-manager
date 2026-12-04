@@ -252,8 +252,12 @@ struct ItemEditView: View {
         }
         if isNew && item.password.isEmpty && item.category == .sshKey {
             item.password = SSHKey(comment: item.title).openSSHPrivateKey
-        } else if isNew && item.password.isEmpty && ![.secureNote, .apiCredential, .document].contains(item.category) {
+        } else if isNew && item.password.isEmpty && ![.secureNote, .apiCredential, .document].contains(item.category)
+                    && !ItemTemplate.isForm(item.category) {
             item.password = PasswordGenerator.generate(GeneratorOptions())
+        }
+        if isNew && item.customFields.isEmpty {
+            item.customFields = ItemTemplate.customFields(for: item.category)
         }
         _draft = State(initialValue: item)
         _tagsText = State(initialValue: item.tags.joined(separator: ", "))
@@ -270,7 +274,7 @@ struct ItemEditView: View {
                     }
                     if draft.category == .sshKey {
                         sshKeySection
-                    } else if draft.category != .secureNote && draft.category != .document {
+                    } else if draft.category != .secureNote && draft.category != .document && !ItemTemplate.isForm(draft.category) {
                         HStack {
                             RevealableField(title: draft.category == .apiCredential ? "認証情報" : "パスワード", text: $draft.password)
                             Button {

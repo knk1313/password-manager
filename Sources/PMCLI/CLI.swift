@@ -121,7 +121,7 @@ public struct CLI {
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
-                                             C は login・password・api・note・ssh・document（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
+                                             C は login・password・api・note・ssh・document・card・identity（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
                                              --file F... でファイルも入れる。--expires YYYY-MM-DD で期限を付ける
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
@@ -356,7 +356,9 @@ public struct CLI {
         case "note", "secureNote": return .secureNote
         case "ssh", "sshKey": return .sshKey
         case "document", "doc": return .document
-        default: throw UsageError(message: "--category は login・password・api・note・ssh・document のどれか")
+        case "card", "creditCard": return .creditCard
+        case "identity", "address": return .identity
+        default: throw UsageError(message: "--category は login・password・api・note・ssh・document・card・identity のどれか")
         }
     }
 
@@ -387,7 +389,7 @@ public struct CLI {
                 throw UsageError(message: "長さは\(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound)にする")
             }
             password = PasswordGenerator.generate(GeneratorOptions(length: length))
-        } else if category == .secureNote || category == .document {
+        } else if category == .secureNote || category == .document || ItemTemplate.isForm(category) {
             password = ""
         } else {
             password = try readSecretValue(label: "パスワード")
@@ -410,6 +412,7 @@ public struct CLI {
                 username: parsed.value("username") ?? "",
                 password: password,
                 urls: parsed.all("url"),
+                customFields: ItemTemplate.customFields(for: category),
                 tags: parsed.all("tag"),
                 createdAt: env.now(),
                 expiresAt: expiresAt,
@@ -418,6 +421,10 @@ public struct CLI {
             try contents.checkAttachmentLimits()
         }
         env.writeErr("\(title) を足した\n")
+        if ItemTemplate.isForm(category) {
+            let labels = ItemTemplate.fields(for: category).map(\.label).joined(separator: "・")
+            env.writeErr("値は pm set \(title) フィールド で入れる（\(labels)）\n")
+        }
         if category == .sshKey, let key = try? SSHKey(parsing: password) {
             env.writeOut(key.authorizedKey + "\n")
         }

@@ -39,11 +39,12 @@ cp dist/pm /usr/local/bin/pm
 - 「SSH キー」の項目の鍵を、SSH エージェントとして `ssh` と `git` に使わせる（設定で入れたときだけ）。秘密鍵は保管庫から出ない。設定は [docs/ssh.md](docs/ssh.md)
 - トークンや証明書に期限を付けると、切れる14日前から Watchtower が知らせる。`pm expiring` でも一覧できる
 - 証明書や `.env` などのファイルを、どの項目にも添付できる（「書類」の項目も作れる）。説明は [docs/documents.md](docs/documents.md)
+- 「クレジットカード」と「個人情報」の項目は、名義・カード番号・住所などの欄を最初から持つ。カードは有効期限から期限切れを知らせる
 - 「設定 > セキュリティ > pm コマンドと Chrome 拡張からこのアプリの保管庫を使う」を入れると、アプリが開いている間は `pm get`・`pm read`・`pm run` がマスターパスワードを聞かない。ターミナルごとに最初の1回だけ Touch ID かログインパスワードで許可する
 
 ### Chrome 拡張
 
-Chrome のログイン画面に、アプリの保管庫からユーザー名とパスワードを入力する。新しいログインの保存と、登録画面でのパスワード作成もできる。仕組みは [docs/browser.md](docs/browser.md)。
+Chrome のログイン画面に、アプリの保管庫からユーザー名とパスワードを入力する。新しいログインの保存と、登録画面でのパスワード作成、購入画面へのカードと住所の入力もできる。仕組みは [docs/browser.md](docs/browser.md)。
 
 1. `scripts/build-app.sh` でアプリと `pm` を作る
 2. `scripts/install-chrome-host.sh` を実行し、`pm` を Chrome から呼べるようにする（`pm` が別の場所なら、パスを引数で渡す）

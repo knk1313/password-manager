@@ -516,6 +516,35 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testCardFillAsksEveryTime() async throws {
+        let model = await makeModel()
+        var card = Item(category: .creditCard, title: "Dummy card", customFields: ItemTemplate.customFields(for: .creditCard))
+        card.customFields[1].value = "4242 4242 4242 4242"
+        model.save(card)
+        var address = Item(category: .identity, title: "Dummy home", customFields: ItemTemplate.customFields(for: .identity))
+        address.customFields[0].value = "dummy-family"
+        model.save(address)
+
+        let fillAddress = AgentRequest(kind: .fillForm, command: "Chrome 拡張", url: "https://shop.example.com/checkout", itemID: address.id.uuidString)
+        let first = await model.handleAgentRequest(fillAddress, from: peer)
+        XCTAssertEqual(first.fields?["family-name"], "dummy-family")
+        XCTAssertEqual(biometrics.prompts, 1)
+        _ = await model.handleAgentRequest(fillAddress, from: peer)
+        XCTAssertEqual(biometrics.prompts, 1)
+
+        let fillCard = AgentRequest(kind: .fillForm, command: "Chrome 拡張", url: "https://shop.example.com/checkout", itemID: card.id.uuidString)
+        let filled = await model.handleAgentRequest(fillCard, from: peer)
+        XCTAssertEqual(filled.fields?["cc-number"], "4242424242424242")
+        XCTAssertEqual(biometrics.prompts, 2)
+        _ = await model.handleAgentRequest(fillCard, from: peer)
+        XCTAssertEqual(biometrics.prompts, 3)
+
+        biometrics.succeeds = false
+        let denied = await model.handleAgentRequest(fillCard, from: peer)
+        XCTAssertEqual(denied.status, .denied)
+        XCTAssertNil(denied.fields)
+    }
+
     func testDeniedWithoutApproval() async {
         let model = await makeModel()
         biometrics.succeeds = false

@@ -123,3 +123,90 @@ export function generatePassword(length = 24) {
     }
   }
 }
+
+export function fillForm(expectedOrigin, fields) {
+  if (location.origin !== expectedOrigin) {
+    return { filled: [], reason: "origin" };
+  }
+  const skipped = ["hidden", "password", "checkbox", "radio", "submit", "button", "file", "image", "reset"];
+  const isVisible = (element) => {
+    if (element.disabled || element.readOnly) return false;
+    if (element.tagName !== "SELECT" && skipped.includes(element.type)) return false;
+    const box = element.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return false;
+    const style = getComputedStyle(element);
+    return style.visibility !== "hidden" && style.display !== "none";
+  };
+  const guesses = [
+    ["cc-number", /card.?num|cc.?num|cardnumber|acct.?num|カード番号/i],
+    ["cc-name", /card.?holder|cc.?name|name.?on.?card|holder.?name|名義/i],
+    ["cc-exp-month", /(exp|cc).*(month|mm)|有効期限.*月/i],
+    ["cc-exp-year", /(exp|cc).*(year|yy)|有効期限.*年/i],
+    ["cc-exp", /expir|cc.?exp|card.?exp|有効期限/i],
+    ["cc-csc", /cvc|cvv|csc|security.?code|card.?code|セキュリティ/i],
+    ["email", /e.?mail|メール/i],
+    ["tel", /phone|^tel|mobile|電話/i],
+    ["postal-code", /zip|postal|post.?code|郵便/i],
+    ["address-level1", /state|province|prefecture|都道府県/i],
+    ["address-level2", /city|town|市区町村/i],
+    ["address-line2", /address.?(line)?.?2|addr.?2|building|apartment|建物/i],
+    ["address-line1", /address.?(line)?.?1|addr.?1|street|番地|address/i],
+    ["family-name", /last.?name|family.?name|surname|lname|姓/i],
+    ["given-name", /first.?name|given.?name|fname/i],
+    ["name", /^(full.?)?name$|氏名/i],
+  ];
+  const tokenFor = (element) => {
+    const declared = (element.autocomplete || "").trim().toLowerCase().split(/\s+/).pop();
+    if (declared && declared !== "on" && declared !== "off") return declared;
+    const texts = [element.name, element.id].filter(Boolean);
+    const guess = guesses.find(([, pattern]) => texts.some((text) => pattern.test(text)));
+    if (guess) return guess[0];
+    if (element.type === "email") return "email";
+    if (element.type === "tel") return "tel";
+    return null;
+  };
+  const valueFor = (token) => {
+    if (fields[token]) return fields[token];
+    if (token === "street-address" || token === "address") {
+      return [fields["address-line1"], fields["address-line2"]].filter(Boolean).join(" ");
+    }
+    if (token === "cc-given-name" || token === "cc-family-name") return fields["cc-name"];
+    return "";
+  };
+  const setInput = (input, value) => {
+    input.focus();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  };
+  const setSelect = (select, value) => {
+    const wanted = String(value).trim();
+    const same = (text) => {
+      const candidate = String(text ?? "").trim();
+      if (!candidate) return false;
+      if (candidate === wanted) return true;
+      if (/^\d+$/.test(candidate) && /^\d+$/.test(wanted)) {
+        return Number(candidate) === Number(wanted) || (wanted.length === 4 && candidate === wanted.slice(2));
+      }
+      return false;
+    };
+    const option = Array.from(select.options).find((item) => same(item.value) || same(item.text));
+    if (!option) return false;
+    select.value = option.value;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  };
+  const elements = Array.from(document.querySelectorAll("input, select")).filter(isVisible);
+  const filled = [];
+  for (const element of elements) {
+    const token = tokenFor(element);
+    const value = token ? valueFor(token) : "";
+    if (!value) continue;
+    const done = element.tagName === "SELECT" ? setSelect(element, value) : setInput(element, value);
+    if (done) filled.push(token);
+  }
+  return { filled, reason: filled.length > 0 ? null : "no-fields" };
+}
