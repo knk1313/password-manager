@@ -119,6 +119,7 @@ public struct CLI {
       pm ls [検索語] [--archived] [--folder F] 項目の一覧（値は出さない）
       pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・public-key・カスタムフィールド名）
       pm read pm://項目/フィールド [--copy]     参照の値を出す
+      pm ref 項目 [フィールド]                  .env や pm run に書く参照（pm://項目/フィールド）を出す。値は出さない
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
                                              C は login・password・api・note・ssh・document・card・identity・db・server・wifi・bank・license・membership・id（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
@@ -205,6 +206,7 @@ public struct CLI {
             case "ls": try cmdList(rest)
             case "get": try cmdGet(rest)
             case "read": try cmdRead(rest)
+            case "ref": try cmdRef(rest)
             case "add": try cmdAdd(rest)
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
@@ -393,6 +395,25 @@ public struct CLI {
         guard parsed.positionals.count == 1 else { throw UsageError(message: "get には項目を1つ渡す") }
         let reference = SecretReference(item: parsed.positionals[0], field: parsed.value("field") ?? "password")
         try output(resolveOne(reference, command: "pm get"), copy: parsed.has("copy"))
+    }
+
+    func cmdRef(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard (1...2).contains(parsed.positionals.count) else { throw UsageError(message: "pm ref 項目 [フィールド]") }
+        let (session, _) = try unlock()
+        let contents = session.contents
+        let item = try contents.find(parsed.positionals[0])
+        let fields = contents.referenceFields(for: item)
+        if parsed.positionals.count == 2 {
+            let reference = contents.reference(for: item, field: parsed.positionals[1])
+            _ = try reference.resolve(in: contents, at: env.now())
+            env.writeOut(reference.description + "\n")
+            return
+        }
+        guard !fields.isEmpty else { throw UsageError(message: "\(item.title) には参照できるフィールドがない") }
+        for field in fields {
+            env.writeOut("\(field.label)\t\(contents.reference(for: item, field: field.field))\n")
+        }
     }
 
     func cmdRead(_ args: [String]) throws {
