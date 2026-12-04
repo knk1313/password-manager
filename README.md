@@ -85,12 +85,11 @@ pm gen --length 32                                             # 保存せずに
 `pm scan ~/code` で、平文のトークンが残った `.env` と `.npmrc` を探す（値は先頭の数文字だけ出す。`--vault` で保管庫と同じ値かも調べる）。見つけたものを移す。
 
 ```bash
-pm import-env .env --item myapp > .env.pm
-mv .env.pm .env
+pm import-env .env --item myapp --write
 pm run --env-file .env -- npm run dev
 ```
 
-`import-env` は、`.env` の値を `myapp` という API クレデンシャルの項目に移し、値を `pm://myapp/GITHUB_TOKEN` のような参照に置き換えた内容を出す。参照だけなら、漏れても秘密は出ない。
+`import-env` は、`.env` の値を `myapp` という API クレデンシャルの項目に移し、`.env` の値をその場で `pm://myapp/GITHUB_TOKEN` のような参照に書き換える（コメントは残す。`--write` がなければ書き換えた内容を出すだけ）。参照だけなら、漏れても秘密は出ない。
 
 別のプロジェクトで同じトークンを使うときは、アプリの項目の「参照をコピー」か `pm ref 項目` で参照を出して `.env` に貼る。
 

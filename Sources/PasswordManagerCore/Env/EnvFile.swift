@@ -51,6 +51,23 @@ public enum EnvFile {
         return vars
     }
 
+    public static func replacingValues(in text: String, with references: [String: String]) -> String {
+        text.components(separatedBy: "\n").map { rawLine -> String in
+            let indent = String(rawLine.prefix { $0 == " " || $0 == "\t" })
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix("#") else { return rawLine }
+            var prefix = indent
+            if line.hasPrefix("export ") {
+                line = String(line.dropFirst("export ".count))
+                prefix += "export "
+            }
+            guard let eq = line.firstIndex(of: "=") else { return rawLine }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            guard let reference = references[key] else { return rawLine }
+            return prefix + key + "=" + reference
+        }.joined(separator: "\n")
+    }
+
     static func parseValue(_ raw: String) throws -> String {
         guard let first = raw.first else { return "" }
         if first == "'" {

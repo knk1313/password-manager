@@ -57,4 +57,10 @@ final class EnvTests: XCTestCase {
         }
         XCTAssertThrowsError(try resolve("pm://Nope/password"))
     }
+
+    func testReplacingValuesKeepsTheRestOfTheFile() {
+        let text = "# dummy values only\n  export TOKEN=\"dummy-token\" \nPORT=3000 # port\nOTHER=dummy-other\n\n"
+        let replaced = EnvFile.replacingValues(in: text, with: ["TOKEN": "pm://app/TOKEN", "PORT": "pm://app/PORT"])
+        XCTAssertEqual(replaced, "# dummy values only\n  export TOKEN=pm://app/TOKEN\nPORT=pm://app/PORT\nOTHER=dummy-other\n\n")
+    }
 }

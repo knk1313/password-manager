@@ -16,7 +16,7 @@ struct MCPServer {
     To use a secret, put a pm:// reference (from list_items) in a .env file or in env, then call run_command. \
     The command gets the real values, and any value that shows up in its output is replaced with <concealed by pm>.
     Never ask the user to paste a secret into the chat: when you need a new secret, call ask_user_for_secret. \
-    If a .env still holds plain secrets (see env_status), ask the user to move them with `pm import-env FILE --item NAME` in their own terminal.
+    If a .env still holds plain secrets (see env_status), call import_env: it moves the values into pm and rewrites the file with references, without showing you the values.
     The Password Manager app asks the user to approve access with Touch ID; if it is locked or closed, ask the user to open and unlock it.
     """
 
@@ -90,6 +90,7 @@ struct MCPServer {
             case "run_command": text = try runCommand(arguments)
             case "ask_user_for_secret": text = try askUser(arguments)
             case "save_secret": text = try saveSecret(arguments)
+            case "import_env": text = try importEnv(arguments)
             default: text = try envStatus(arguments)
             }
             return ["content": [["type": "text", "text": text]], "isError": false]
@@ -257,8 +258,24 @@ struct MCPServer {
         }
         let leaking = entries.filter { $0.looksLike != nil }.map(\.key)
         let advice: String? = leaking.isEmpty ? nil :
-            "\(leaking.joined(separator: ", ")) look like plain secrets. Ask the user to run `pm import-env \(path) --item NAME` in their terminal, which stores the values in pm and replaces them with pm:// references."
+            "\(leaking.joined(separator: ", ")) look like plain secrets. Call import_env with this path and an item name to move the values into pm and replace them with pm:// references."
         return try MCPServer.pretty(EnvReport(path: path, variables: entries, advice: advice))
+    }
+
+    func importEnv(_ arguments: [String: Any]) throws -> String {
+        guard let path = arguments["path"] as? String, !path.isEmpty, let item = arguments["item"] as? String, !item.isEmpty else {
+            throw MCPToolError(message: "path and item are required, e.g. {\"path\": \".env\", \"item\": \"myapp\"}")
+        }
+        let force = arguments["force"] as? Bool ?? false
+        let imported: CLI.ImportedEnv
+        do {
+            imported = try cli.importEnv(path, into: item, force: force, write: true, command: "pm mcp import_env \(path)")
+        } catch let error as EnvFileError {
+            throw MCPToolError(message: "\(path): \(error.localizedDescription)")
+        }
+        guard !imported.stored.isEmpty else { return "\(path) has no plain values to move. Nothing changed." }
+        let lines = imported.stored.map { "\($0)=\(imported.references[$0] ?? "")" }
+        return "Moved \(imported.stored.count) values into pm and rewrote \(path) with references:\n" + lines.joined(separator: "\n")
     }
 
     static func number(_ value: Any?) -> Double? {
@@ -360,6 +377,21 @@ struct MCPServer {
                 "required": ["path"],
             ],
             "annotations": ["readOnlyHint": true, "openWorldHint": false],
+        ],
+        [
+            "name": "import_env",
+            "title": "Move .env secrets into pm",
+            "description": "Store every plain value in a .env file in one pm item (one field per variable) and rewrite the file in place with pm:// references. Comments and other lines stay. Values are never included in the result. Fails without changing anything if a field already exists, unless force is true.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "path": ["type": "string", "description": "Path to the .env file"],
+                    "item": ["type": "string", "description": "Item title to store the values in, e.g. the project name. Made if it does not exist."],
+                    "force": ["type": "boolean", "description": "Overwrite fields that already exist (the user approves with Touch ID)"],
+                ],
+                "required": ["path", "item"],
+            ],
+            "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": false],
         ],
     ]
 }
