@@ -17,6 +17,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case passkeyList
         case passkeyGet
         case passkeyCreate
+        case copyCode
     }
 
     public var version: Int
@@ -179,6 +180,17 @@ public struct AgentResponse: Codable, Equatable, Sendable {
                 status: .ok,
                 credentials: AgentCredentials(username: item.username, password: item.password, oneTimeCode: code)
             )
+        case .copyCode:
+            guard let url = request.url, URLMatcher.isFillable(url),
+                  let id = request.itemID.flatMap(UUID.init(uuidString:)),
+                  let item = contents.item(id: id), contents.isInBrowser(item), URLMatcher.matches(item, pageURL: url)
+            else {
+                return AgentResponse(status: .error, message: "項目が見つからない")
+            }
+            guard let code = TOTPConfiguration(parsing: item.totp)?.code(at: date) else {
+                return AgentResponse(status: .error, message: "この項目にはワンタイムパスワードがない")
+            }
+            return AgentResponse(status: .ok, credentials: AgentCredentials(username: "", password: "", oneTimeCode: code))
         case .file:
             do {
                 let item = try contents.find(request.itemID ?? "")

@@ -1,5 +1,6 @@
 import { fillForm, fillNewPassword, fillPage, readLogin } from "./fill.js";
 import { generateWithRules, parsePasswordRules } from "./rules.js";
+import { copyCodeAfterFill } from "./code.js";
 
 const HOST = "com.knk1313.password_manager";
 const site = document.getElementById("site");
@@ -42,6 +43,12 @@ async function fill(tab, item) {
   const outcome = result?.result;
   if (!outcome || outcome.filled.length === 0) {
     show(outcome?.reason === "origin" ? "ページが変わったので入れませんでした" : "入力欄が見つかりませんでした");
+    return;
+  }
+  const copied = await copyCodeAfterFill(ask, tab.url, item.id, response.credentials, outcome);
+  if (copied) {
+    show(copied);
+    setTimeout(() => window.close(), 1500);
     return;
   }
   window.close();
