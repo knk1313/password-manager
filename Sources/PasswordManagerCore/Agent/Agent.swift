@@ -19,6 +19,8 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case passkeyCreate
         case copyCode
         case metadata
+        case store
+        case ask
     }
 
     public var version: Int
@@ -30,6 +32,8 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     public var name: String?
     public var credentials: AgentCredentials?
     public var passkey: PasskeyRequest?
+    public var value: String?
+    public var create: Bool?
 
     public init(references: [String], command: String) {
         self.version = 1
@@ -45,11 +49,16 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         itemID: String? = nil,
         name: String? = nil,
         credentials: AgentCredentials? = nil,
-        passkey: PasskeyRequest? = nil
+        passkey: PasskeyRequest? = nil,
+        references: [String] = [],
+        value: String? = nil,
+        create: Bool? = nil
     ) {
         self.version = 1
         self.kind = kind
-        self.references = []
+        self.references = references
+        self.value = value
+        self.create = create
         self.command = command
         self.url = url
         self.itemID = itemID
@@ -69,6 +78,8 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         name = try container.decodeIfPresent(String.self, forKey: .name)
         credentials = try container.decodeIfPresent(AgentCredentials.self, forKey: .credentials)
         passkey = try container.decodeIfPresent(PasskeyRequest.self, forKey: .passkey)
+        value = try container.decodeIfPresent(String.self, forKey: .value)
+        create = try container.decodeIfPresent(Bool.self, forKey: .create)
     }
 }
 
@@ -207,6 +218,8 @@ public struct AgentResponse: Codable, Equatable, Sendable {
             }
         case .save:
             return AgentResponse(status: .error, message: "ログインの保存は Password Manager アプリが開いているときだけ")
+        case .store, .ask:
+            return AgentResponse(status: .error, message: "値の保存は Password Manager アプリが開いているときだけ")
         case .listForms:
             guard let url = request.url, URLMatcher.isFillable(url) else {
                 return AgentResponse(status: .error, message: "このページには入力できない")

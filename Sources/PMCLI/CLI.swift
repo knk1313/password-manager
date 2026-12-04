@@ -159,6 +159,7 @@ public struct CLI {
       pm edit 項目 [--title T] [--username U] [--url U]... [--add-url U]... [--remove-url U]...
                                              タイトル・ユーザー名・URL を変える（--url は全部置き換える）
       pm set 項目 フィールド [--create] [--section S]  フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
+      pm ask 項目 フィールド [--note 理由]       値を本人にアプリで入れてもらって保存し、参照を出す（AI エージェント向け。値は通らない）
       pm rm 項目 [--archive | --permanent]     項目を「最近削除した項目」に移す（30日で消える。--archive でアーカイブに、--permanent で完全に消す）
       pm mv 項目 フォルダ                      項目を別のフォルダに移す（既定のフォルダは「個人」）
       pm link 項目 [つなぐ項目]                 関連する項目を出す / 2つの項目をつなぐ（サーバーと SSH キーなど）
@@ -273,6 +274,7 @@ public struct CLI {
             case "export": try cmdExport(rest)
             case "run": return try cmdRun(rest)
             case "mcp": try cmdMCP(rest)
+            case "ask": try cmdAsk(rest)
             case "plugin": return try cmdPlugin(rest)
             case "scan": try cmdScan(rest)
             case "env": try cmdEnv(rest)
@@ -775,48 +777,67 @@ public struct CLI {
         guard parsed.positionals.count == 2 else { throw UsageError(message: "set には項目とフィールドを渡す") }
         let (title, field) = (parsed.positionals[0], parsed.positionals[1])
         let section = parsed.value("section")?.trimmingCharacters(in: .whitespaces)
-        if section != nil, CLI.builtInFields.contains(field.lowercased()) {
+        if section != nil, Item.builtInFields.contains(field.lowercased()) {
             throw UsageError(message: "--section は自分で足したフィールドにだけ付けられる")
         }
         let value = try readSecretValue(label: field)
-        let (session, _) = try unlock()
-        var created = false
-        try session.modify { contents in
-            var item: Item
-            do {
-                item = try contents.find(title)
-            } catch VaultError.itemNotFound {
-                guard parsed.has("create") else { throw VaultError.itemNotFound(title) }
-                let path = contents.splitFolderPath(title)
-                item = Item(category: .apiCredential, title: path.title, createdAt: env.now(), folderID: path.folderID)
-                contents.add(item)
-                created = true
-            }
-            CLI.setField(&item, field: field, value: value)
-            if let section, let index = item.customFields.firstIndex(where: { $0.label.caseInsensitiveCompare(field) == .orderedSame }) {
-                item.customFields[index].section = section
-            }
-            try contents.update(item, at: env.now())
+        if section == nil, try storeThroughApp(value, reference: SecretReference(item: title, field: field), create: parsed.has("create"), command: "pm set \(title) \(field)") {
+            return
         }
-        env.writeErr(created ? "\(title) を作って \(field) を設定した\n" : "\(title) の \(field) を設定した\n")
+        let (session, _) = try unlock()
+        var stored: StoredField?
+        try session.modify { contents in
+            stored = try contents.store(value, item: title, field: field, section: section, create: parsed.has("create"), at: env.now())
+        }
+        env.writeErr(stored?.created == true ? "\(title) を作って \(field) を設定した\n" : "\(title) の \(field) を設定した\n")
     }
 
-    static let builtInFields: Set<String> = ["password", "credential", "username", "notes", "note", "url", "website", "otp", "totp"]
+    func storeThroughApp(_ value: String, reference: SecretReference, create: Bool, command: String) throws -> Bool {
+        guard let agent = env.agent,
+              let response = try? agent.send(AgentRequest(
+                kind: .store, command: requestLabel(command), references: [reference.description], value: value, create: create
+              )) else { return false }
+        switch response.status {
+        case .ok:
+            env.writeErr((response.message ?? "\(reference.item) の \(reference.field) を保存した") + "\n")
+            return true
+        case .denied:
+            throw AgentDenied(message: response.message)
+        case .error:
+            if let message = response.message { throw UsageError(message: message) }
+            return false
+        case .locked:
+            env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
+            return false
+        }
+    }
 
-    static func setField(_ item: inout Item, field: String, value: String) {
-        switch field.lowercased() {
-        case "password", "credential": item.password = value
-        case "username": item.username = value
-        case "notes", "note": item.notes = value
-        case "url", "website":
-            if item.urls.isEmpty { item.urls = [value] } else { item.urls[0] = value }
-        case "otp", "totp": item.totp = value
-        default:
-            if let index = item.customFields.firstIndex(where: { $0.label.caseInsensitiveCompare(field) == .orderedSame }) {
-                item.customFields[index].value = value
-            } else {
-                item.customFields.append(CustomField(label: field, value: value))
-            }
+    func cmdAsk(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["note"])
+        guard parsed.positionals.count == 2 else { throw UsageError(message: "使い方: pm ask 項目 フィールド [--note 理由]") }
+        let reference = SecretReference(item: parsed.positionals[0], field: parsed.positionals[1])
+        env.writeOut(try askThroughApp(reference, note: parsed.value("note"), command: "pm ask \(reference.item) \(reference.field)") + "\n")
+    }
+
+    func askThroughApp(_ reference: SecretReference, note: String?, command: String) throws -> String {
+        guard let agent = env.agent else {
+            throw UsageError(message: "Password Manager アプリにつながらない。アプリを開き、設定で pm コマンドから使うのを入れる")
+        }
+        guard let response = try? agent.send(AgentRequest(
+            kind: .ask, command: requestLabel(command), name: note.map { String($0.prefix(200)) }, references: [reference.description]
+        )) else {
+            throw UsageError(message: "Password Manager アプリにつながらない。アプリを開き、設定で pm コマンドから使うのを入れる")
+        }
+        switch response.status {
+        case .ok:
+            if let message = response.message { env.writeErr(message + "\n") }
+            return response.values?.first.flatMap { $0 } ?? reference.description
+        case .denied:
+            throw AgentDenied(message: response.message ?? "値は入れられなかった")
+        case .locked:
+            throw UsageError(message: "Password Manager アプリがロック中。解錠してからもう一度")
+        case .error:
+            throw UsageError(message: response.message ?? "Password Manager アプリで保存できなかった")
         }
     }
 

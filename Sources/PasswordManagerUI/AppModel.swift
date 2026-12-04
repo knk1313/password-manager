@@ -132,6 +132,7 @@ public final class AppModel: ObservableObject {
     let scanQRCodes: @Sendable () async throws -> [String]
     let fetchBreachList: @Sendable () async throws -> Data
     let fetchSiteIcon: @Sendable (String) async -> Data?
+    let askSecret: @MainActor (SecretAsk) async -> String?
 
     private var session: VaultSession?
     private(set) var secretKey: SecretKey?
@@ -157,7 +158,8 @@ public final class AppModel: ObservableObject {
         fetchTwoFactorList: @escaping @Sendable () async throws -> Data = AppModel.downloadTwoFactorList,
         scanQRCodes: @escaping @Sendable () async throws -> [String] = QRCodeReader.scanScreens,
         fetchBreachList: @escaping @Sendable () async throws -> Data = AppModel.downloadBreachList,
-        fetchSiteIcon: @escaping @Sendable (String) async -> Data? = AppModel.downloadSiteIcon
+        fetchSiteIcon: @escaping @Sendable (String) async -> Data? = AppModel.downloadSiteIcon,
+        askSecret: @escaping @MainActor (SecretAsk) async -> String? = SecretPrompt.ask
     ) {
         defaults.register(defaults: SettingsKey.defaults)
         self.store = store
@@ -173,6 +175,7 @@ public final class AppModel: ObservableObject {
         self.scanQRCodes = scanQRCodes
         self.fetchBreachList = fetchBreachList
         self.fetchSiteIcon = fetchSiteIcon
+        self.askSecret = askSecret
         self.itemSort = ItemSort(rawValue: defaults.string(forKey: SettingsKey.itemSort) ?? "") ?? .title
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
@@ -1189,6 +1192,8 @@ public final class AppModel: ObservableObject {
             case .save: purpose = "からログインを保管庫に保存する"
             case .passkeyCreate: purpose = "からパスキーを保管庫に保存する"
             case .metadata: purpose = "に保管庫を使わせる（まずは値を除いた項目の一覧）"
+            case .store: purpose = "から保管庫に値を保存する"
+            case .ask: purpose = "から、値を入れて保存するよう求められている"
             default: purpose = "に保管庫の値を渡す"
             }
             guard await approve(terminal, reason: "\(terminal.name) の「\(request.command.prefix(80))」\(purpose)") else {
@@ -1202,6 +1207,9 @@ public final class AppModel: ObservableObject {
         agentGrants[terminal.key]?.lastUsed = date
         if request.kind == .save {
             return saveFromAgent(request, at: date)
+        }
+        if request.kind == .store || request.kind == .ask {
+            return await storeFromAgent(request, terminal: terminal)
         }
         if request.kind == .copyCode {
             return copyCodeForAgent(request, at: date)
@@ -1265,6 +1273,35 @@ public final class AppModel: ObservableObject {
         }
         contents = session.contents
         return response
+    }
+
+    func storeFromAgent(_ request: AgentRequest, terminal: TerminalSession) async -> AgentResponse {
+        guard request.references.count == 1, let text = request.references.first,
+              let reference = try? SecretReference(parsing: text) else {
+            return AgentResponse(status: .error, message: "保存する場所を pm://項目/フィールド で1つ渡す")
+        }
+        let replacing = contents.hasValue(at: reference)
+        let command = String(request.command.prefix(80))
+        var stored = request
+        if request.kind == .ask {
+            let ask = SecretAsk(
+                requester: terminal.name, command: command, item: reference.item, field: reference.field,
+                note: request.name.map { String($0.prefix(200)) }, replacing: replacing
+            )
+            guard let value = await askSecret(ask), !value.isEmpty else {
+                return AgentResponse(status: .denied, message: "値は入れられなかった")
+            }
+            stored.value = value
+            stored.create = true
+        } else if replacing {
+            do {
+                try await biometrics.authorize(reason: "\(terminal.name) の「\(command)」が \(reference.item) の \(reference.field) を上書きする")
+            } catch {
+                return AgentResponse(status: .denied, message: "Password Manager で上書きを許可されなかった")
+            }
+        }
+        guard phase == .unlocked else { return AgentResponse(status: .locked) }
+        return saveFromAgent(stored, at: now()) { AgentResponse.storing(stored, in: &$0, at: $1) }
     }
 
     func hasValidGrant(_ key: String) -> Bool {
