@@ -17,26 +17,86 @@ public struct VaultStore: Sendable {
     public static let snapshotInterval: TimeInterval = 24 * 60 * 60
     public static let snapshotsKept = 30
 
+    public static let fileName = "vault.pmvault"
+
     public let url: URL
     public let revisions: RevisionStore?
+    public let supportDirectory: URL
+    public let locationFile: URL?
 
-    public init(url: URL, revisions: RevisionStore? = nil) {
+    public init(url: URL, revisions: RevisionStore? = nil, supportDirectory: URL? = nil, locationFile: URL? = nil) {
         self.url = url
         self.revisions = revisions
+        self.supportDirectory = supportDirectory ?? url.deletingLastPathComponent()
+        self.locationFile = locationFile
     }
 
-    public static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        if let path = environment["PM_VAULT"], !path.isEmpty {
-            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-        }
+    public static func supportDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         #if os(macOS)
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("PasswordManager", isDirectory: true).appendingPathComponent("vault.pmvault")
+        return base.appendingPathComponent("PasswordManager", isDirectory: true)
         #else
         let config = environment["XDG_CONFIG_HOME"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
-        return config.appendingPathComponent("password-manager", isDirectory: true).appendingPathComponent("vault.pmvault")
+        return config.appendingPathComponent("password-manager", isDirectory: true)
         #endif
+    }
+
+    public static func standard(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        revisions: RevisionStore? = nil
+    ) -> VaultStore {
+        if let path = environment["PM_VAULT"], !path.isEmpty {
+            return VaultStore(url: URL(fileURLWithPath: (path as NSString).expandingTildeInPath), revisions: revisions)
+        }
+        let support = supportDirectory(environment: environment)
+        let pointer = support.appendingPathComponent(VaultLocation.fileName)
+        let url = VaultLocation.read(pointer) ?? support.appendingPathComponent(fileName)
+        return VaultStore(url: url, revisions: revisions, supportDirectory: support, locationFile: pointer)
+    }
+
+    public static func defaultURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        standard(environment: environment).url
+    }
+
+    public var isAtDefaultLocation: Bool {
+        url.standardizedFileURL == supportDirectory.appendingPathComponent(VaultStore.fileName).standardizedFileURL
+    }
+
+    public var canRelocate: Bool { locationFile != nil }
+
+    public func pointing(to vaultURL: URL) throws -> VaultStore {
+        guard let locationFile else { throw VaultLocationError.fixedByEnvironment }
+        let target = VaultStore(url: vaultURL, revisions: revisions, supportDirectory: supportDirectory, locationFile: locationFile)
+        try VaultLocation.write(target.isAtDefaultLocation ? nil : vaultURL, to: locationFile)
+        return target
+    }
+
+    public func relocated(to directory: URL) throws -> VaultStore {
+        guard locationFile != nil else { throw VaultLocationError.fixedByEnvironment }
+        let destination = directory.appendingPathComponent(VaultStore.fileName)
+        guard destination.standardizedFileURL != url.standardizedFileURL else { return self }
+        let target = VaultStore(url: destination, revisions: revisions, supportDirectory: supportDirectory, locationFile: locationFile)
+        if target.exists { throw VaultError.alreadyExists(destination.path) }
+        try withLock {
+            let file = try read()
+            try target.ensureDirectory()
+            try target.atomicWrite(file.encoded(), to: target.url)
+            guard try target.read().vaultID == file.vaultID else { throw VaultLocationError.copyFailed }
+            let manager = FileManager.default
+            if manager.fileExists(atPath: backupURL.path) {
+                try target.atomicWrite(Data(contentsOf: backupURL), to: target.backupURL)
+            }
+            for snapshot in snapshots() {
+                try manager.createDirectory(at: target.snapshotsDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try target.atomicWrite(Data(contentsOf: snapshot.url), to: target.snapshotsDirectory.appendingPathComponent(snapshot.name))
+            }
+            _ = try pointing(to: destination)
+            try? manager.removeItem(at: url)
+            try? manager.removeItem(at: backupURL)
+            for snapshot in snapshots() { try? manager.removeItem(at: snapshot.url) }
+        }
+        return target
     }
 
     public var backupURL: URL { url.appendingPathExtension("bak") }

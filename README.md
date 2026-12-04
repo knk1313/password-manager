@@ -119,6 +119,8 @@ pm inject --in config.yml.tpl --out config.yml
 
 ### そのほか
 
+2台の Mac で同じ保管庫を使うときは、保管庫を iCloud Drive に移す（[docs/sync.md](docs/sync.md)）。
+
 ほかのコマンドは [docs/cli.md](docs/cli.md) にまとめた。`pm help` でも出る。
 
 保管庫の場所は `~/Library/Application Support/PasswordManager/vault.pmvault`。`PM_VAULT` で変えられる。アプリに頼まずに毎回マスターパスワードで開くときは `PM_NO_AGENT=1` を付ける。

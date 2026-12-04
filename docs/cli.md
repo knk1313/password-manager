@@ -28,6 +28,7 @@ README で触れていないものも含めたコマンドの一覧。オプシ�
 | `pm emergency-kit` | 緊急キットを出す。`--out kit.pdf` なら印刷用の PDF（Mac だけ）、ほかの拡張子なら文字で書く。印刷したらファイルは消す |
 | `pm backups` / `pm backup` | バックアップの一覧を出す / いま作る |
 | `pm restore 名前` | バックアップの中身に戻す（戻す前の状態も残す） |
+| `pm vault` | 保管庫の場所を出す。`pm vault move フォルダ` で iCloud Drive などに移し、別の Mac では `pm vault use ファイル` で指す。[sync.md](sync.md) |
 | `pm sync` | 保管庫のフォルダにある競合した版を項目ごとにまとめ、まとめた版を `backups/merged` に移す。競合した版があると、ほかのコマンドでも知らせる |
 | `pm accept-older` | 前に開いたものより古い保管庫を、自分で戻したものとして使う |
 | `pm run --mask -- コマンド` | 子プロセスの出力の中の秘密を伏せる |

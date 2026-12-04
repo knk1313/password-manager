@@ -581,6 +581,56 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertTrue(model.store.conflictCopies().isEmpty)
     }
 
+    func relocatableModel(in folder: URL, keys: InMemorySecretKeyStore) -> AppModel {
+        AppModel(
+            store: VaultStore(
+                url: folder.appendingPathComponent(VaultStore.fileName),
+                supportDirectory: folder,
+                locationFile: folder.appendingPathComponent(VaultLocation.fileName)
+            ),
+            secretKeys: keys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: NSPasteboard(name: NSPasteboard.Name("pm-ui-move-\(UUID().uuidString)")))
+        )
+    }
+
+    func testMovedVaultStaysOpenAndAnotherMacCanUseIt() async throws {
+        let model = relocatableModel(in: directory.appendingPathComponent("here"), keys: InMemorySecretKeyStore())
+        await model.createVault(password: password, confirmation: password)
+        model.emergencyKit = nil
+        let key = try XCTUnwrap(model.secretKey)
+        XCTAssertTrue(model.canRelocateVault)
+        XCTAssertTrue(model.vaultIsAtDefaultLocation)
+
+        let cloud = directory.appendingPathComponent("cloud", isDirectory: true)
+        model.moveVault(to: cloud)
+        XCTAssertNil(model.errorMessage)
+        let moved = cloud.appendingPathComponent(VaultStore.fileName)
+        XCTAssertEqual(model.vaultPath, moved.path)
+        XCTAssertFalse(model.vaultIsAtDefaultLocation)
+        XCTAssertNotNil(model.syncMessage)
+        XCTAssertEqual(model.phase, .unlocked)
+        model.save(Item(category: .password, title: "Dummy After", password: "dummy-after"))
+        let reopened = try VaultSession.unlock(store: VaultStore(url: moved), password: password, secretKey: key, minimumIterations: 1000)
+        XCTAssertEqual(reopened.contents.items.map(\.title), ["Dummy After"])
+
+        let other = relocatableModel(in: directory.appendingPathComponent("other"), keys: InMemorySecretKeyStore())
+        XCTAssertEqual(other.phase, .setup)
+        other.useVault(at: directory.appendingPathComponent("nothing.pmvault"))
+        XCTAssertEqual(other.phase, .setup)
+        XCTAssertNotNil(other.errorMessage)
+        other.useVault(at: moved)
+        XCTAssertNil(other.errorMessage)
+        XCTAssertEqual(other.phase, .locked)
+        XCTAssertTrue(other.needsSecretKey)
+        await other.unlock(password: password, secretKeyText: key.formatted)
+        XCTAssertEqual(other.phase, .unlocked)
+        XCTAssertEqual(other.contents.items.map(\.title), ["Dummy After"])
+    }
+
     func testOpenRelatedItemSwitchesSidebarWhenHidden() async throws {
         let model = await makeModel()
         let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })

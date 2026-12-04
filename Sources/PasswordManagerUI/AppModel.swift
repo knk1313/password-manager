@@ -101,7 +101,9 @@ public final class AppModel: ObservableObject {
         case failed(String)
     }
 
-    let store: VaultStore
+    private(set) var store: VaultStore {
+        willSet { objectWillChange.send() }
+    }
     let secretKeys: SecretKeyStore
     let defaults: UserDefaults
     let iterations: Int
@@ -125,7 +127,7 @@ public final class AppModel: ObservableObject {
     private var pendingOlder: (session: VaultSession, key: SecretKey)?
 
     public init(
-        store: VaultStore = VaultStore(url: VaultStore.defaultURL(), revisions: RevisionStores.platformDefault()),
+        store: VaultStore = VaultStore.standard(revisions: RevisionStores.platformDefault()),
         secretKeys: SecretKeyStore = SecretKeyStores.platformDefault(),
         defaults: UserDefaults = .standard,
         iterations: Int = KDFParameters.defaultIterations,
@@ -154,6 +156,37 @@ public final class AppModel: ObservableObject {
     }
 
     public var vaultPath: String { store.url.path }
+    public var canRelocateVault: Bool { store.canRelocate }
+    public var vaultIsAtDefaultLocation: Bool { store.isAtDefaultLocation }
+
+    public func moveVault(to directory: URL) {
+        guard let session else { return }
+        do {
+            let moved = try store.relocated(to: directory)
+            let reopened = try VaultSession.unlock(store: moved, vaultKeyData: session.vaultKeyData)
+            store = moved
+            self.session = reopened
+            contents = reopened.contents
+            syncMessage = "保管庫を \(moved.url.path) に移しました。別の Mac では「保管庫のファイルを開く…」でこのファイルを選んでください。"
+            refreshSnapshots()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func useVault(at url: URL) {
+        guard phase == .setup || phase == .locked else { return }
+        do {
+            _ = try VaultLocation.check(url)
+            store = try store.pointing(to: url)
+            forgetQuickUnlock()
+            errorMessage = nil
+            phase = .locked
+            refreshLockState()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
 
     public var autoLockMinutes: Int { defaults.integer(forKey: SettingsKey.autoLockMinutes) }
     public var clipboardSeconds: Int { defaults.integer(forKey: SettingsKey.clipboardSeconds) }
@@ -695,7 +728,7 @@ public final class AppModel: ObservableObject {
     }
 
     public var twoFactorCacheURL: URL {
-        store.url.deletingLastPathComponent().appendingPathComponent("2fa-directory.json")
+        store.supportDirectory.appendingPathComponent("2fa-directory.json")
     }
 
     func loadCachedTwoFactor() {
@@ -782,7 +815,7 @@ public final class AppModel: ObservableObject {
     })
 
     public var envMountListURL: URL {
-        store.url.deletingLastPathComponent().appendingPathComponent(EnvMountList.fileName)
+        store.supportDirectory.appendingPathComponent(EnvMountList.fileName)
     }
 
     func syncEnvMounts() {

@@ -59,7 +59,7 @@ public enum SSHAgentProtocol {
 
 public enum SSHAgentSocket {
     public static func defaultPath(for store: VaultStore) -> String {
-        store.url.deletingLastPathComponent().appendingPathComponent("ssh-agent.sock").path
+        store.supportDirectory.appendingPathComponent("ssh-agent.sock").path
     }
 }
 
