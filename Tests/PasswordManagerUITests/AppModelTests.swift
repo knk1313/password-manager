@@ -347,6 +347,40 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.twoFactorDirectory)
     }
 
+    func testBreachedSitesAreFetchedOnceAndFlagOldPasswords() async throws {
+        let fetcher = FakeTwoFactorFetcher(Data(#"[{"Name":"DummyShop","Title":"Dummy Shop","Domain":"dummy-shop.test","BreachDate":"2999-01-01","DataClasses":["Passwords"],"IsVerified":true}]"#.utf8))
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: revisions),
+            secretKeys: secretKeys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard),
+            fetchBreachList: { try fetcher.fetch() }
+        )
+        await model.createVault(password: password, confirmation: password)
+        model.emergencyKit = nil
+        let item = Item(category: .login, title: "Dummy", username: "dummy-user", password: "dummy-pass-1", urls: ["https://www.dummy-shop.test/login"])
+        model.save(item)
+        XCTAssertTrue(model.watchtower.breachedSites.isEmpty)
+
+        await model.checkSiteBreaches()
+        XCTAssertEqual(fetcher.calls, 1)
+        XCTAssertEqual(model.watchtower.siteBreach[item.id]?.name, "DummyShop")
+        model.sidebar = .watchtower
+        XCTAssertTrue(model.visibleItems.contains { $0.id == item.id })
+        let permissions = try FileManager.default.attributesOfItem(atPath: model.breachCacheURL.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+
+        await model.checkSiteBreaches()
+        XCTAssertEqual(fetcher.calls, 1)
+        fetcher.failing = true
+        await model.checkSiteBreaches(refresh: true)
+        guard case .failed = model.siteBreachCheck else { return XCTFail("\(model.siteBreachCheck)") }
+        XCTAssertNotNil(model.breachedSites)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))

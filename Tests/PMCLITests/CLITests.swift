@@ -774,6 +774,21 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("vault", "move"), 0)
     }
 
+    func testWatchtowerUsesCachedLists() throws {
+        let h = try initialized()
+        h.run("add", "Dummy Shop", "--category", "login", "--url", "https://dummy-shop.test", answers: [pw], stdin: "dummy-Shop-Pass-7319-kettle\n")
+        XCTAssertEqual(h.run("watchtower", answers: [pw]), 0, h.err)
+        XCTAssertFalse(h.out.contains("漏えいのあとで"), h.out)
+        XCTAssertTrue(h.err.contains("一覧がまだない"), h.err)
+
+        let list = #"[{"Name":"DummyShop","Title":"Dummy Shop","Domain":"dummy-shop.test","BreachDate":"2999-01-01","DataClasses":["Passwords"],"IsVerified":true}]"#
+        try Data(list.utf8).write(to: h.store.supportDirectory.appendingPathComponent("breaches.json"))
+        XCTAssertEqual(h.run("watchtower", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains("Dummy Shop\t漏えいのあとで変えていない（dummy-shop.test、2999-01-01）"), h.out)
+        XCTAssertTrue(h.err.contains("2段階認証の一覧がまだない"), h.err)
+        XCTAssertNotEqual(h.run("watchtower", "dummy-extra"), 0)
+    }
+
     func testEmergencyKitWritesTheSecretKey() throws {
         let h = try initialized()
         let key = try XCTUnwrap(h.keys.load(vaultID: h.store.read().vaultID))

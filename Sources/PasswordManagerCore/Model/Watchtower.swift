@@ -10,9 +10,11 @@ public struct WatchtowerReport: Equatable, Sendable {
     public var expiryText: [UUID: String] = [:]
     public var twoFactorAvailable: [UUID] = []
     public var twoFactorSite: [UUID: String] = [:]
+    public var breachedSites: [UUID] = []
+    public var siteBreach: [UUID: SiteBreach] = [:]
 
     public var issueCount: Int {
-        Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised + expired + expiringSoon + twoFactorAvailable).count
+        Set(weak + reused.flatMap { $0 } + unsecuredWebsites + compromised + expired + expiringSoon + twoFactorAvailable + breachedSites).count
     }
 
     public func issues(for id: UUID) -> [String] {
@@ -20,6 +22,7 @@ public struct WatchtowerReport: Equatable, Sendable {
         if expired.contains(id) { out.append("期限切れ" + (expiryText[id].map { "（\($0)）" } ?? "")) }
         if expiringSoon.contains(id) { out.append("期限が近い" + (expiryText[id].map { "（\($0)）" } ?? "")) }
         if compromised.contains(id) { out.append("漏えいしたパスワード") }
+        if let breach = siteBreach[id] { out.append("漏えいのあとで変えていない（\(breach.domain)、\(breach.dateText)）") }
         if reused.contains(where: { $0.contains(id) }) { out.append("使い回し") }
         if weak.contains(id) { out.append("弱いパスワード") }
         if unsecuredWebsites.contains(id) { out.append("http のサイト") }
@@ -33,6 +36,7 @@ public enum Watchtower {
         _ items: [Item],
         compromisedPasswords: Set<String> = [],
         twoFactor: TwoFactorDirectory? = nil,
+        breaches: BreachedSites? = nil,
         now: Date = Date()
     ) -> WatchtowerReport {
         var report = WatchtowerReport()
@@ -71,6 +75,13 @@ public enum Watchtower {
                 guard let site = twoFactor.site(for: item) else { continue }
                 report.twoFactorAvailable.append(item.id)
                 report.twoFactorSite[item.id] = site
+            }
+        }
+        if let breaches {
+            for item in active {
+                guard let breach = breaches.breach(for: item) else { continue }
+                report.breachedSites.append(item.id)
+                report.siteBreach[item.id] = breach
             }
         }
         return report

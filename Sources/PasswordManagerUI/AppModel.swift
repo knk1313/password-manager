@@ -88,6 +88,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var breachCheck: BreachCheckState = .notRun
     @Published public private(set) var twoFactorDirectory: TwoFactorDirectory?
     @Published public private(set) var twoFactorCheck: BreachCheckState = .notRun
+    @Published public private(set) var breachedSites: BreachedSites?
+    @Published public private(set) var siteBreachCheck: BreachCheckState = .notRun
     @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
     @Published public private(set) var agentProblem: String?
     @Published public private(set) var sshAgentProblem: String?
@@ -114,6 +116,7 @@ public final class AppModel: ObservableObject {
     let now: () -> Date
     let fetchTwoFactorList: @Sendable () async throws -> Data
     let scanQRCodes: @Sendable () async throws -> [String]
+    let fetchBreachList: @Sendable () async throws -> Data
 
     private var session: VaultSession?
     private(set) var secretKey: SecretKey?
@@ -137,7 +140,8 @@ public final class AppModel: ObservableObject {
         terminalSession: @escaping @Sendable (AgentPeer) -> TerminalSession = TerminalSession.of,
         now: @escaping () -> Date = Date.init,
         fetchTwoFactorList: @escaping @Sendable () async throws -> Data = AppModel.downloadTwoFactorList,
-        scanQRCodes: @escaping @Sendable () async throws -> [String] = QRCodeReader.scanScreens
+        scanQRCodes: @escaping @Sendable () async throws -> [String] = QRCodeReader.scanScreens,
+        fetchBreachList: @escaping @Sendable () async throws -> Data = AppModel.downloadBreachList
     ) {
         defaults.register(defaults: SettingsKey.defaults)
         self.store = store
@@ -151,6 +155,7 @@ public final class AppModel: ObservableObject {
         self.now = now
         self.fetchTwoFactorList = fetchTwoFactorList
         self.scanQRCodes = scanQRCodes
+        self.fetchBreachList = fetchBreachList
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
     }
@@ -349,6 +354,7 @@ public final class AppModel: ObservableObject {
         mergeConflictCopies()
         needsSecretKey = false
         if twoFactorDirectory == nil { loadCachedTwoFactor() }
+        if breachedSites == nil { loadCachedBreaches() }
         if touchIDEnabled && biometrics.isAvailable {
             quickUnlockKey = session.vaultKeyData
             let hours = max(1, defaults.integer(forKey: SettingsKey.quickUnlockHours))
@@ -673,7 +679,7 @@ public final class AppModel: ObservableObject {
     }
 
     public var watchtower: WatchtowerReport {
-        Watchtower.analyze(contents.items, compromisedPasswords: compromisedPasswords, twoFactor: twoFactorDirectory)
+        Watchtower.analyze(contents.items, compromisedPasswords: compromisedPasswords, twoFactor: twoFactorDirectory, breaches: breachedSites)
     }
 
     public var visibleItems: [Item] {
@@ -759,6 +765,48 @@ public final class AppModel: ObservableObject {
         } catch {
             twoFactorCheck = .failed(error.localizedDescription)
         }
+    }
+
+    public var breachCacheURL: URL {
+        store.supportDirectory.appendingPathComponent("breaches.json")
+    }
+
+    func loadCachedBreaches() {
+        guard let data = try? Data(contentsOf: breachCacheURL),
+              let sites = try? BreachedSites(parsing: data)
+        else { return }
+        breachedSites = sites
+    }
+
+    public func checkSiteBreaches(refresh: Bool = false) async {
+        siteBreachCheck = .running(done: 0, total: 1)
+        let url = breachCacheURL
+        if !refresh,
+           let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+           Date().timeIntervalSince(modified) < BreachedSites.maxAge,
+           let data = try? Data(contentsOf: url),
+           let sites = try? BreachedSites(parsing: data) {
+            breachedSites = sites
+            siteBreachCheck = .finished(modified)
+            return
+        }
+        do {
+            let data = try await fetchBreachList()
+            let sites = try BreachedSites(parsing: data)
+            try? AppModel.writePrivate(data, to: url)
+            breachedSites = sites
+            siteBreachCheck = .finished(Date())
+        } catch {
+            siteBreachCheck = .failed(error.localizedDescription)
+        }
+    }
+
+    nonisolated public static func downloadBreachList() async throws -> Data {
+        var request = URLRequest(url: URL(string: BreachedSites.endpoint)!)
+        request.setValue("password-manager", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return data
     }
 
     nonisolated public static func downloadTwoFactorList() async throws -> Data {

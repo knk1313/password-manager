@@ -137,6 +137,7 @@ public struct CLI {
       pm history 項目 [--field F] [--reveal]   上書きしたパスワード・トークンなどの前の値を出す（--reveal で値も出す）
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
+      pm watchtower                            弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す
       pm expiring [--days N]                   期限切れと、N 日以内（既定14日）に切れる項目を出す
       pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
       pm detach 項目 名前                      項目からファイルを外す
@@ -209,6 +210,7 @@ public struct CLI {
             case "inject": try cmdInject(rest)
             case "expire": try cmdExpire(rest)
             case "expiring": try cmdExpiring(rest)
+            case "watchtower": try cmdWatchtower(rest)
             case "detach": try cmdDetach(rest)
             case "file": try cmdFile(rest)
             case "gen": try cmdGen(rest)
@@ -550,6 +552,32 @@ public struct CLI {
             env.writeErr("\(title) の期限を \(Expiry.describe(expiry, at: env.now())) にした\n")
         } else {
             env.writeErr("\(title) の期限を外した\n")
+        }
+    }
+
+    func cmdWatchtower(_ args: [String]) throws {
+        guard args.isEmpty else { throw UsageError(message: "watchtower は引数を受け取らない") }
+        let (session, _) = try unlock()
+        let support = env.store.supportDirectory
+        let twoFactor = (try? Data(contentsOf: support.appendingPathComponent("2fa-directory.json")))
+            .flatMap { try? TwoFactorDirectory(parsing: $0) }
+        let breaches = (try? Data(contentsOf: support.appendingPathComponent("breaches.json")))
+            .flatMap { try? BreachedSites(parsing: $0) }
+        let report = Watchtower.analyze(session.contents.items, twoFactor: twoFactor, breaches: breaches, now: env.now())
+        let flagged = session.contents.activeItems
+            .filter { !report.issues(for: $0.id).isEmpty }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        for item in flagged {
+            env.writeOut("\(item.title)\t\(report.issues(for: item.id).joined(separator: "・"))\t\(item.id.uuidString.lowercased())\n")
+        }
+        if flagged.isEmpty { env.writeErr("問題のある項目はない\n") }
+        var missing: [String] = []
+        if twoFactor == nil { missing.append("2段階認証") }
+        if breaches == nil { missing.append("漏えいしたサイト") }
+        if !missing.isEmpty {
+            env.writeErr("\(missing.joined(separator: "と"))の一覧がまだない。アプリの Watchtower で確認すると、ここでも使う\n")
+        } else if breaches != nil {
+            env.writeErr("漏えいしたサイトの出典: \(BreachedSites.source)（\(BreachedSites.homepage)、\(BreachedSites.license)）\n")
         }
     }
 

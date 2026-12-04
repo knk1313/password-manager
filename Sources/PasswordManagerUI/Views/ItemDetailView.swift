@@ -21,6 +21,17 @@ struct ItemDetailView: View {
                     Label(issues.joined(separator: "・"), systemImage: "exclamationmark.shield.fill")
                         .foregroundStyle(.orange)
                 }
+                if let breach = model.watchtower.siteBreach[item.id] {
+                    HStack(spacing: 8) {
+                        Text("\(breach.summary)があった。そのあとでこのパスワードを変えていないので、サイトで変えてから保存し直す。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let page = breach.page {
+                            Link("詳しく（\(BreachedSites.source)）", destination: page)
+                                .font(.caption)
+                        }
+                    }
+                }
                 if let site = model.watchtower.twoFactorSite[item.id] {
                     HStack(spacing: 8) {
                         Text("\(site) はワンタイムパスワードを使える。サイトで設定し、編集の「ワンタイムパスワード」に入れる。")
