@@ -123,7 +123,7 @@ final class MCPTests: XCTestCase {
         let replies = try serve(h, [request(1, "tools/call", ["name": "list_items", "arguments": ["query": "dummy"]])])
         let (text, isError) = try toolText(replies[0])
         XCTAssertFalse(isError, text)
-        XCTAssertTrue(text.contains("pm://Dummy API/API_KEY"), text)
+        XCTAssertTrue(text.contains("pm://Dummy%20API/API_KEY"), text)
         XCTAssertFalse(text.contains("Other"))
         XCTAssertFalse(text.contains("dummy-secret"))
         XCTAssertFalse(text.contains("concealed"))
