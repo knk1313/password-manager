@@ -88,15 +88,20 @@ extension VaultContents {
         return copy
     }
 
-    public func agentRefusal(for request: AgentRequest) -> AgentResponse? {
-        guard request.agent != nil else { return nil }
-        var hidden: [Item] = request.references
+    public func referencedItems(of request: AgentRequest) -> [Item] {
+        var items: [Item] = request.references
             .compactMap { try? SecretReference(parsing: $0) }
             .compactMap { try? find($0.item) }
         if let id = request.itemID.flatMap(UUID.init(uuidString:)), let item = item(id: id) {
-            hidden.append(item)
+            items.append(item)
         }
-        guard let item = hidden.first(where: { !isForAgents($0) }) else { return nil }
+        var seen = Set<UUID>()
+        return items.filter { seen.insert($0.id).inserted }
+    }
+
+    public func agentRefusal(for request: AgentRequest) -> AgentResponse? {
+        guard request.agent != nil else { return nil }
+        guard let item = referencedItems(of: request).first(where: { !isForAgents($0) }) else { return nil }
         return AgentResponse(status: .denied, message: "「\(item.title)」はエージェントに使わせないフォルダ「\(folderName(of: item))」にある")
     }
 

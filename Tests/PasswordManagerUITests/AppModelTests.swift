@@ -870,6 +870,59 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertEqual(model.agentGrants.count, 2)
     }
 
+    func testAgentGrantsCoverOnlyTheItemsAlreadyApproved() async throws {
+        let model = await makeModel()
+        model.save(Item(category: .apiCredential, title: "Other", customFields: [CustomField(label: "TOKEN", value: "dummy-other-1")]))
+        var tokens = AgentRequest(references: ["pm://Tokens/TOKEN"], command: "Claude Code から pm run npm test")
+        tokens.agent = "Claude Code"
+        var other = AgentRequest(references: ["pm://Other/TOKEN", "pm://Tokens/TOKEN"], command: "Claude Code から pm run deploy")
+        other.agent = "Claude Code"
+
+        let first = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(first.values, ["dummy-token-1"])
+        XCTAssertEqual(biometrics.prompts, 1)
+        _ = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(biometrics.prompts, 1)
+        let key = "tty:1" + AppModel.agentGrantSuffix
+        let grant = try XCTUnwrap(model.agentGrants[key])
+        XCTAssertEqual(grant.session.name, "zsh（Claude Code）")
+        XCTAssertEqual(model.agentGrantItemTitles(grant), ["Tokens"])
+
+        biometrics.succeeds = false
+        let refused = await model.handleAgentRequest(other, from: peer)
+        XCTAssertEqual(refused.status, .denied)
+        XCTAssertTrue(refused.message?.contains("「Other」") ?? false, refused.message ?? "")
+        XCTAssertNil(refused.values)
+        XCTAssertEqual(biometrics.prompts, 2)
+        let stillAllowed = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(stillAllowed.values, ["dummy-token-1"])
+        XCTAssertEqual(biometrics.prompts, 2)
+
+        biometrics.succeeds = true
+        let approved = await model.handleAgentRequest(other, from: peer)
+        XCTAssertEqual(approved.values, ["dummy-other-1", "dummy-token-1"])
+        XCTAssertEqual(biometrics.prompts, 3)
+        _ = await model.handleAgentRequest(other, from: peer)
+        XCTAssertEqual(biometrics.prompts, 3)
+        XCTAssertEqual(model.agentGrants[key].flatMap(model.agentGrantItemTitles), ["Other", "Tokens"])
+
+        var listing = AgentRequest(kind: .metadata, command: "Claude Code から pm ls")
+        listing.agent = "Claude Code"
+        terminal.value = TerminalSession(key: "tty:2", name: "bash")
+        _ = await model.handleAgentRequest(listing, from: peer)
+        XCTAssertEqual(biometrics.prompts, 4)
+        XCTAssertEqual(model.agentGrants["tty:2" + AppModel.agentGrantSuffix].flatMap(model.agentGrantItemTitles), [])
+        _ = await model.handleAgentRequest(tokens, from: peer)
+        XCTAssertEqual(biometrics.prompts, 5)
+
+        let plain = await model.handleAgentRequest(request, from: peer)
+        XCTAssertEqual(plain.values, ["dummy-token-1", nil])
+        XCTAssertEqual(biometrics.prompts, 6)
+        XCTAssertNil(model.agentGrants["tty:2"]?.items)
+        XCTAssertEqual(model.agentActivity.entries.first?.requester, "bash")
+        XCTAssertEqual(model.agentActivity.entries.dropFirst().first?.requester, "bash（Claude Code）")
+    }
+
     func testAgentsStoreAndAskForValues() async throws {
         let model = await makeModel()
         let store = AgentRequest(kind: .store, command: "Claude Code から pm set", references: ["pm://Stripe/STRIPE_KEY"], value: "dummy-stripe-1")

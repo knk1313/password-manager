@@ -121,7 +121,7 @@ pm inject --in config.yml.tpl --out config.yml
 
 ### AI エージェントに使わせる
 
-Claude Code や Codex の中で `pm` を動かすと、値を出すコマンドを断り、`pm run` の出力の秘密を伏せる。エージェントには参照と `pm run` だけを使わせる（[docs/agents.md](docs/agents.md)）。新しいトークンは `pm ask` で本人にアプリで入れてもらい、エージェントには参照だけを返す。`pm mcp` で MCP サーバーとしても使える。触らせたくない項目はフォルダごとエージェントから外せ、何を使ったかは `pm activity` で見られる。
+Claude Code や Codex の中で `pm` を動かすと、値を出すコマンドを断り、`pm run` の出力の秘密を伏せる。エージェントには参照と `pm run` だけを使わせる（[docs/agents.md](docs/agents.md)）。新しいトークンは `pm ask` で本人にアプリで入れてもらい、エージェントには参照だけを返す。`pm mcp` で MCP サーバーとしても使える。許可は項目ごとで、別の項目の値を使うときはもう一度許可を求める。触らせたくない項目はフォルダごとエージェントから外せ、何を使ったかは `pm activity` で見られる。
 
 ### そのほか
 
