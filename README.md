@@ -36,7 +36,7 @@ Watchtower、取り込みと書き出し、バックアップ、SSH エージェ
 
 ### Chrome 拡張
 
-Chrome のログイン画面に、アプリの保管庫からユーザー名とパスワードを入力する。新しいログインの保存と、登録画面でのパスワード作成、購入画面へのカードと住所の入力もできる。仕組みは [docs/browser.md](docs/browser.md)。
+Chrome のログイン画面に、アプリの保管庫からユーザー名とパスワードを入力する。新しいログインの保存と、登録画面でのパスワード作成、購入画面へのカードと住所の入力もできる。パスキーも保管庫に作ってサインインに使える。仕組みは [docs/browser.md](docs/browser.md) と [docs/passkeys.md](docs/passkeys.md)。
 
 1. `scripts/build-app.sh` でアプリと `pm` を作る
 2. `scripts/install-chrome-host.sh` を実行し、`pm` を Chrome から呼べるようにする（`pm` が別の場所なら、パスを引数で渡す）

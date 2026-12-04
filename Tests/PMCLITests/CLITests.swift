@@ -548,6 +548,23 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(statuses, [.ok, .error, .error, .ok, .error, .error])
     }
 
+    func testNativeHostRelaysPasskeyRequests() throws {
+        let h = try Harness()
+        let agent = FakeAgent(AgentResponse(status: .ok, passkeys: []))
+        h.agent = agent
+        h.nativePort = FakePort([
+            Data(#"{"kind":"passkeyList","url":"https://example.com","passkey":{"rpID":"example.com","challenge":"ZHVtbXktY2hhbGxlbmdlLTAx"}}"#.utf8),
+            Data(#"{"kind":"passkeyGet","url":"https://example.com","itemID":"dummy-item","passkey":{"challenge":"ZHVtbXktY2hhbGxlbmdlLTAx","allowCredentials":["AQ"]}}"#.utf8),
+        ])
+        XCTAssertEqual(h.run("chrome-extension://jeglfkeklchemchhlahikbboeepknefa/"), 0)
+        XCTAssertEqual(agent.requests, [
+            AgentRequest(kind: .passkeyList, command: "Chrome 拡張", url: "https://example.com",
+                         passkey: PasskeyRequest(rpID: "example.com", challenge: "ZHVtbXktY2hhbGxlbmdlLTAx")),
+            AgentRequest(kind: .passkeyGet, command: "Chrome 拡張", url: "https://example.com", itemID: "dummy-item",
+                         passkey: PasskeyRequest(challenge: "ZHVtbXktY2hhbGxlbmdlLTAx", allowCredentials: ["AQ"])),
+        ])
+    }
+
     func testNativeHostAnswersLockedWithoutTheApp() throws {
         let h = try Harness()
         let port = FakePort([Data(#"{"kind":"list","url":"https://example.com/"}"#.utf8)])

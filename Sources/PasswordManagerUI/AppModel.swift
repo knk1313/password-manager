@@ -744,7 +744,12 @@ public final class AppModel: ObservableObject {
         guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
         let terminal = terminalSession(peer)
         if !hasValidGrant(terminal.key) {
-            let purpose = request.kind == .save ? "からログインを保管庫に保存する" : "に保管庫の値を渡す"
+            let purpose: String
+            switch request.kind {
+            case .save: purpose = "からログインを保管庫に保存する"
+            case .passkeyCreate: purpose = "からパスキーを保管庫に保存する"
+            default: purpose = "に保管庫の値を渡す"
+            }
             guard await approve(terminal, reason: "\(terminal.name) の「\(request.command.prefix(80))」\(purpose)") else {
                 return AgentResponse(status: .denied, message: "Password Manager で許可されなかった")
             }
@@ -756,6 +761,19 @@ public final class AppModel: ObservableObject {
         agentGrants[terminal.key]?.lastUsed = date
         if request.kind == .save {
             return saveFromAgent(request, at: date)
+        }
+        if request.kind == .passkeyCreate || request.kind == .passkeyGet {
+            let site = request.url.flatMap(WebAuthn.site(of:))?.host ?? "このサイト"
+            let reason = request.kind == .passkeyCreate ? "\(site) のパスキーを作って保存する" : "\(site) にパスキーでサインインする"
+            do {
+                try await biometrics.authorize(reason: reason)
+            } catch {
+                return AgentResponse(status: .denied, message: "Password Manager で許可されなかった", errorName: "NotAllowedError")
+            }
+            guard phase == .unlocked else { return AgentResponse(status: .locked) }
+            if request.kind == .passkeyCreate {
+                return saveFromAgent(request, at: now()) { AgentResponse.creatingPasskey(request, in: &$0, at: $1) }
+            }
         }
         if request.kind == .fillForm,
            let card = request.itemID.flatMap(UUID.init(uuidString:)).flatMap({ contents.item(id: $0) }),
@@ -770,13 +788,17 @@ public final class AppModel: ObservableObject {
         return AgentResponse.answering(request, in: contents, at: date)
     }
 
-    func saveFromAgent(_ request: AgentRequest, at date: Date) -> AgentResponse {
+    func saveFromAgent(
+        _ request: AgentRequest,
+        at date: Date,
+        change: (inout VaultContents, Date) -> AgentResponse = { _, _ in AgentResponse(status: .error) }
+    ) -> AgentResponse {
         guard let session else { return AgentResponse(status: .locked) }
         var response = AgentResponse(status: .error, message: "依頼の形が違う")
         do {
             try session.modify { latest in
                 let before = latest
-                response = AgentResponse.saving(request, in: &latest, at: date)
+                response = request.kind == .save ? AgentResponse.saving(request, in: &latest, at: date) : change(&latest, date)
                 if response.status != .ok || latest == before { throw AgentSaveRejected() }
             }
         } catch is AgentSaveRejected {

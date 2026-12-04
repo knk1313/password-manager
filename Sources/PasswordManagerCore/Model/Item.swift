@@ -92,6 +92,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var expiresAt: Date?
     public var attachments: [Attachment]
     public var signInWith: SignInWith?
+    public var passkey: Passkey?
 
     public static let maxHistory = 20
 
@@ -114,7 +115,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         archivedAt: Date? = nil,
         expiresAt: Date? = nil,
         attachments: [Attachment] = [],
-        signInWith: SignInWith? = nil
+        signInWith: SignInWith? = nil,
+        passkey: Passkey? = nil
     ) {
         self.id = id
         self.category = category
@@ -135,6 +137,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.expiresAt = expiresAt
         self.attachments = attachments
         self.signInWith = signInWith
+        self.passkey = passkey
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,6 +161,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         expiresAt = try container.decodeIfPresent(Date.self, forKey: .expiresAt)
         attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         signInWith = try container.decodeIfPresent(SignInWith.self, forKey: .signInWith)
+        passkey = try container.decodeIfPresent(Passkey.self, forKey: .passkey)
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -224,6 +228,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         tags = Array(Set(edited.tags.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })).sorted()
         favorite = edited.favorite
         attachments = edited.attachments
+        passkey = edited.passkey
         signInWith = edited.signInWith.flatMap { $0.account.isEmpty && $0.provider == .other ? nil : $0 }
         expiresAt = edited.expiresAt
         if category == .creditCard, let expiry = CardExpiry(parsing: value(forField: ItemTemplate.cardExpiry) ?? "") {

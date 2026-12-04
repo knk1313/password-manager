@@ -574,6 +574,36 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertNil(denied.fields)
     }
 
+    func testPasskeysAskEveryTimeAndSaveToVault() async throws {
+        let model = await makeModel()
+        let challenge = Base64URL.encode(Data("dummy-challenge-0123456789".utf8))
+        let create = AgentRequest(kind: .passkeyCreate, command: "Chrome 拡張", url: "https://example.com/signup", passkey: PasskeyRequest(
+            rpName: "Example",
+            userID: Base64URL.encode(Data("dummy-user".utf8)),
+            userName: "dummy@example.com",
+            challenge: challenge,
+            algorithms: [-7]
+        ))
+        let created = await model.handleAgentRequest(create, from: peer)
+        XCTAssertEqual(created.status, .ok)
+        XCTAssertEqual(biometrics.prompts, 2)
+        XCTAssertEqual(model.contents.items.compactMap(\.passkey).first?.rpID, "example.com")
+
+        let get = PasskeyRequest(challenge: challenge)
+        let list = await model.handleAgentRequest(AgentRequest(kind: .passkeyList, command: "Chrome 拡張", url: "https://example.com/login", passkey: get), from: peer)
+        XCTAssertEqual(list.passkeys?.count, 1)
+        XCTAssertEqual(biometrics.prompts, 2)
+        let itemID = try XCTUnwrap(list.passkeys?.first?.itemID)
+        let signed = await model.handleAgentRequest(AgentRequest(kind: .passkeyGet, command: "Chrome 拡張", url: "https://example.com/login", itemID: itemID, passkey: get), from: peer)
+        XCTAssertNotNil(signed.passkeyCredential?.signature)
+        XCTAssertEqual(biometrics.prompts, 3)
+
+        biometrics.succeeds = false
+        let denied = await model.handleAgentRequest(AgentRequest(kind: .passkeyGet, command: "Chrome 拡張", url: "https://example.com/login", itemID: itemID, passkey: get), from: peer)
+        XCTAssertEqual(denied.status, .denied)
+        XCTAssertNil(denied.passkeyCredential)
+    }
+
     func testDeniedWithoutApproval() async {
         let model = await makeModel()
         biometrics.succeeds = false
