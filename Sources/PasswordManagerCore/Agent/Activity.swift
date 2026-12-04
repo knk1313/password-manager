@@ -122,13 +122,13 @@ public struct AgentActivityLog: Codable, Equatable, Sendable {
     }
 
     public mutating func append(_ activity: AgentActivity, now: Date) {
-        entries.insert(activity, at: 0)
+        let index = entries.firstIndex { $0.date <= activity.date } ?? entries.endIndex
+        entries.insert(activity, at: index)
         prune(now: now)
     }
 
     public mutating func prune(now: Date) {
         entries.removeAll { $0.date < now.addingTimeInterval(-AgentActivityLog.retention) }
-        entries.sort { ($0.date, $0.id.uuidString) > ($1.date, $1.id.uuidString) }
         if entries.count > AgentActivityLog.maxEntries {
             entries.removeLast(entries.count - AgentActivityLog.maxEntries)
         }
