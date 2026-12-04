@@ -523,6 +523,25 @@ final class AppModelAgentTests: XCTestCase {
         XCTAssertEqual(model.sidebar, .all)
     }
 
+    func testRestoreValueBringsBackOverwrittenToken() async throws {
+        let model = await makeModel()
+        var tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })
+        tokens.customFields[0].value = "dummy-token-2"
+        model.save(tokens)
+        tokens = try XCTUnwrap(model.contents.item(id: tokens.id))
+        let entry = try XCTUnwrap(tokens.valueHistory.first)
+        XCTAssertEqual(entry.value, "dummy-token-1")
+
+        model.restoreValue(entry, of: tokens.id)
+        tokens = try XCTUnwrap(model.contents.item(id: tokens.id))
+        XCTAssertEqual(tokens.value(forField: "TOKEN"), "dummy-token-1")
+        XCTAssertEqual(tokens.valueHistory.first?.value, "dummy-token-2")
+
+        model.moveToTrash(tokens.id)
+        model.restoreValue(entry, of: tokens.id)
+        XCTAssertEqual(model.contents.item(id: tokens.id)?.value(forField: "TOKEN"), "dummy-token-1")
+    }
+
     func testTrashRestoresAndPurgesAfterThirtyDays() async throws {
         let model = await makeModel()
         let tokens = try XCTUnwrap(model.contents.items.first { $0.title == "Tokens" })

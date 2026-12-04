@@ -374,6 +374,13 @@ public final class AppModel: ObservableObject {
         selectedItemID = item.id
     }
 
+    public func restoreValue(_ entry: FieldHistoryEntry, of id: UUID) {
+        mutate { contents in
+            guard let item = contents.item(id: id), item.isActive else { return }
+            try contents.update(item.restoring(entry))
+        }
+    }
+
     public func toggleFavorite(_ id: UUID) {
         mutate { contents in
             guard var item = contents.item(id: id) else { return }

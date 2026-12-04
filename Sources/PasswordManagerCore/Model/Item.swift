@@ -95,6 +95,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var passkey: Passkey?
     public var deletedAt: Date?
     public var folderID: UUID?
+    public var fieldHistory: [FieldHistoryEntry]
 
     public static let maxHistory = 20
 
@@ -120,7 +121,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         signInWith: SignInWith? = nil,
         passkey: Passkey? = nil,
         deletedAt: Date? = nil,
-        folderID: UUID? = nil
+        folderID: UUID? = nil,
+        fieldHistory: [FieldHistoryEntry] = []
     ) {
         self.id = id
         self.category = category
@@ -144,6 +146,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.passkey = passkey
         self.deletedAt = deletedAt
         self.folderID = folderID
+        self.fieldHistory = fieldHistory
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,6 +173,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         passkey = try container.decodeIfPresent(Passkey.self, forKey: .passkey)
         deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
         folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
+        fieldHistory = try container.decodeIfPresent([FieldHistoryEntry].self, forKey: .fieldHistory) ?? []
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -231,6 +235,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
             }
             passwordChangedAt = edited.password.isEmpty ? nil : date
         }
+        recordReplacedValues(comparedWith: edited, at: date)
         category = edited.category
         title = edited.title
         username = edited.username
