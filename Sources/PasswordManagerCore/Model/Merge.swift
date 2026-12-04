@@ -105,6 +105,12 @@ extension VaultContents {
         for mount in other.envMounts where !envMounts.contains(where: { $0.path == mount.path }) {
             envMounts.append(mount)
         }
+        for entry in other.generated where !generated.contains(where: { $0.id == entry.id }) {
+            if tombstones[entry.id] != nil { continue }
+            generated.append(entry)
+        }
+        generated.removeAll { tombstones[$0.id] != nil }
+        sortAndTrimGenerated()
         let newest = tombstones.map(\.value).max() ?? .distantPast
         let present = Set(items.map(\.id) + folders.map(\.id))
         removed = tombstones

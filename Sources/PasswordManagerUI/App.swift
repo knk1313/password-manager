@@ -148,7 +148,7 @@ struct MenuBarContent: View {
             openWindow(id: "generator")
         }
         Button("パスワードを作ってコピー") {
-            model.copy(PasswordGenerator.generate(GeneratorOptions()))
+            model.copyGenerated(PasswordGenerator.generate(GeneratorOptions()))
         }
         if model.phase == .unlocked {
             Button("ロック") { model.lock() }

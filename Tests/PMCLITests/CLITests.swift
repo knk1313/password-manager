@@ -774,6 +774,40 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("vault", "move"), 0)
     }
 
+    func testGeneratedPasswordsAreRememberedAndListed() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("gen", "--length", "20", "--remember", "--site", "https://dummy.example.com/signup", answers: [pw]), 0, h.err)
+        let first = h.out.trimmingCharacters(in: .newlines)
+        XCTAssertEqual(first.count, 20)
+        XCTAssertEqual(h.run("gen", "--remember", answers: [pw]), 0, h.err)
+        let second = h.out.trimmingCharacters(in: .newlines)
+
+        XCTAssertEqual(h.run("gen", "history", answers: [pw]), 0, h.err)
+        let lines = h.out.split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.contains { $0.contains("dummy.example.com") && $0.contains("未保存") }, h.out)
+        XCTAssertFalse(h.out.contains(first), h.out)
+
+        XCTAssertEqual(h.run("gen", "history", "--reveal", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.out.contains(first) && h.out.contains(second), h.out)
+        let number = h.out.split(separator: "\n").firstIndex { $0.contains(first) }! + 1
+        XCTAssertEqual(h.run("gen", "history", String(number), answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, first + "\n")
+
+        XCTAssertEqual(h.run("gen", "history", "rm", String(number), answers: [pw]), 0, h.err)
+        h.run("gen", "history", "--reveal", answers: [pw])
+        XCTAssertFalse(h.out.contains(first), h.out)
+        XCTAssertTrue(h.out.contains(second), h.out)
+
+        XCTAssertEqual(h.run("gen", "history", "clear", answers: [pw]), 0, h.err)
+        h.run("gen", "history", answers: [pw])
+        XCTAssertEqual(h.out, "")
+        XCTAssertTrue(h.err.contains("履歴はない"), h.err)
+
+        XCTAssertNotEqual(h.run("gen", "--site", "dummy.example.com"), 0)
+        XCTAssertNotEqual(h.run("gen", "history", "9", answers: [pw]), 0)
+    }
+
     func testWatchtowerUsesCachedLists() throws {
         let h = try initialized()
         h.run("add", "Dummy Shop", "--category", "login", "--url", "https://dummy-shop.test", answers: [pw], stdin: "dummy-Shop-Pass-7319-kettle\n")
