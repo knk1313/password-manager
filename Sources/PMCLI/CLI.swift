@@ -32,6 +32,9 @@ public struct CLIEnvironment {
     public var iterations: Int
     public var minimumIterations: Int
     public var readFile: (String) throws -> String
+    public var readData: (String) throws -> Data
+    public var writeNewFile: (String, Data, Bool) throws -> Void
+    public var writeOutData: (Data) -> Void
     public var agent: AgentConnecting?
     public var nativePort: NativeMessagePort?
     public var version: String
@@ -52,6 +55,9 @@ public struct CLIEnvironment {
         iterations: Int = KDFParameters.defaultIterations,
         minimumIterations: Int = KDFParameters.minimumIterations,
         readFile: @escaping (String) throws -> String = { try String(contentsOfFile: $0, encoding: .utf8) },
+        readData: @escaping (String) throws -> Data = { try Data(contentsOf: URL(fileURLWithPath: $0)) },
+        writeNewFile: @escaping (String, Data, Bool) throws -> Void = CLIEnvironment.writePrivateFile,
+        writeOutData: @escaping (Data) -> Void = { FileHandle.standardOutput.write($0) },
         agent: AgentConnecting? = nil,
         nativePort: NativeMessagePort? = nil,
         version: String
@@ -71,9 +77,23 @@ public struct CLIEnvironment {
         self.iterations = iterations
         self.minimumIterations = minimumIterations
         self.readFile = readFile
+        self.readData = readData
+        self.writeNewFile = writeNewFile
+        self.writeOutData = writeOutData
         self.agent = agent
         self.nativePort = nativePort
         self.version = version
+    }
+
+    public static func writePrivateFile(_ path: String, _ data: Data, _ overwrite: Bool) throws {
+        let manager = FileManager.default
+        if manager.fileExists(atPath: path) {
+            guard overwrite else { throw UsageError(message: "\(path) はもうある（上書きするなら --force）") }
+            try manager.removeItem(atPath: path)
+        }
+        guard manager.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw UsageError(message: "\(path) に書けない")
+        }
     }
 }
 
@@ -101,9 +121,13 @@ public struct CLI {
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
                                              項目を足す（パスワードは端末で入力するか標準入力で渡す）
-                                             C は login・password・api・note・ssh（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
+                                             C は login・password・api・note・ssh・document（ssh と --generate で Ed25519 の鍵を作り、公開鍵を出す）
+                                             --file F... でファイルも入れる
       pm set 項目 フィールド [--create]         フィールドの値を設定する（--create で項目がなければ API クレデンシャルとして作る）
       pm rm 項目 [--permanent]                 項目をアーカイブに移す（--permanent で完全に消す）
+      pm attach 項目 ファイル... [--name 名前]   ファイルを項目に入れる（1つ2 MB、保管庫全体で10 MB まで）
+      pm detach 項目 名前                      項目からファイルを外す
+      pm file 項目 [名前] [--out パス] [--force] 項目のファイルを出す（--out は 0600 で書く）
       pm gen [--length N] [--no-symbols] [--memorable] [--pin]
                                              パスワードを作って出す（保存しない）
       pm import-env FILE --item タイトル [--force]
@@ -146,6 +170,9 @@ public struct CLI {
             case "add": try cmdAdd(rest)
             case "set": try cmdSet(rest)
             case "rm": try cmdRemove(rest)
+            case "attach": try cmdAttach(rest)
+            case "detach": try cmdDetach(rest)
+            case "file": try cmdFile(rest)
             case "gen": try cmdGen(rest)
             case "import-env": try cmdImportEnv(rest)
             case "import-csv": try cmdImportCSV(rest)
@@ -313,13 +340,14 @@ public struct CLI {
         case "api", "apiCredential": return .apiCredential
         case "note", "secureNote": return .secureNote
         case "ssh", "sshKey": return .sshKey
-        default: throw UsageError(message: "--category は login・password・api・note・ssh のどれか")
+        case "document", "doc": return .document
+        default: throw UsageError(message: "--category は login・password・api・note・ssh・document のどれか")
         }
     }
 
     func cmdAdd(_ args: [String]) throws {
         let parsed = try parseArguments(
-            args, values: ["category", "username", "url", "tag", "length"], flags: ["generate"]
+            args, values: ["category", "username", "url", "tag", "length", "file"], flags: ["generate"]
         )
         guard parsed.positionals.count == 1 else { throw UsageError(message: "add にはタイトルを1つ渡す") }
         let category = try CLI.category(parsed.value("category"))
@@ -343,16 +371,22 @@ public struct CLI {
                 throw UsageError(message: "長さは\(PasswordGenerator.lengthRange.lowerBound)〜\(PasswordGenerator.lengthRange.upperBound)にする")
             }
             password = PasswordGenerator.generate(GeneratorOptions(length: length))
-        } else if category == .secureNote {
+        } else if category == .secureNote || category == .document {
             password = ""
         } else {
             password = try readSecretValue(label: "パスワード")
+        }
+        let attachments = try parsed.all("file").map { path in
+            try Attachment(name: path, data: env.readData(path), addedAt: env.now())
         }
         let (session, _) = try unlock()
         let title = parsed.positionals[0]
         try session.modify { contents in
             if contents.activeItems.contains(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
                 throw UsageError(message: "\(title) はすでにある（値を変えるなら pm set）")
+            }
+            if let duplicate = Dictionary(grouping: attachments, by: \.name).first(where: { $0.value.count > 1 }) {
+                throw AttachmentError.duplicate(duplicate.key)
             }
             contents.add(Item(
                 category: category,
@@ -361,8 +395,10 @@ public struct CLI {
                 password: password,
                 urls: parsed.all("url"),
                 tags: parsed.all("tag"),
-                createdAt: env.now()
+                createdAt: env.now(),
+                attachments: attachments
             ))
+            try contents.checkAttachmentLimits()
         }
         env.writeErr("\(title) を足した\n")
         if category == .sshKey, let key = try? SSHKey(parsing: password) {
@@ -408,6 +444,74 @@ public struct CLI {
                 item.customFields.append(CustomField(label: field, value: value))
             }
         }
+    }
+
+    func cmdAttach(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["name"])
+        guard parsed.positionals.count >= 2 else { throw UsageError(message: "attach には項目とファイルを渡す") }
+        let paths = Array(parsed.positionals.dropFirst())
+        if parsed.value("name") != nil && paths.count != 1 {
+            throw UsageError(message: "--name はファイルが1つのときだけ使える")
+        }
+        let files = try paths.map { path in (name: parsed.value("name") ?? path, data: try env.readData(path)) }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(parsed.positionals[0])
+        var added: [Attachment] = []
+        try session.modify { contents in
+            added = try files.map { try contents.attach(name: $0.name, data: $0.data, to: item.id, at: env.now()) }
+        }
+        for attachment in added {
+            env.writeErr("\(item.title) に \(attachment.name)（\(attachment.sizeText)）を入れた\n")
+        }
+    }
+
+    func cmdDetach(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.count == 2 else { throw UsageError(message: "detach には項目とファイル名を渡す") }
+        let (session, _) = try unlock()
+        let item = try session.contents.find(parsed.positionals[0])
+        let attachment = try item.attachment(named: parsed.positionals[1])
+        try session.modify { try $0.detach(named: attachment.name, from: item.id, at: env.now()) }
+        env.writeErr("\(item.title) から \(attachment.name) を外した\n")
+    }
+
+    func cmdFile(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["out"], flags: ["force"])
+        guard (1...2).contains(parsed.positionals.count) else { throw UsageError(message: "file には項目と、要ればファイル名を渡す") }
+        if parsed.has("force") && parsed.value("out") == nil {
+            throw UsageError(message: "--force は --out と一緒に使う")
+        }
+        let reference = parsed.positionals[0]
+        let name = parsed.positionals.count == 2 ? parsed.positionals[1] : nil
+        let file = try fetchFile(item: reference, name: name)
+        if let out = parsed.value("out") {
+            try env.writeNewFile(out, file.data, parsed.has("force"))
+            env.writeErr("\(file.name) を \(out) に書いた\n")
+            return
+        }
+        if env.stdoutIsTTY && String(data: file.data, encoding: .utf8) == nil {
+            throw UsageError(message: "\(file.name) は文字ではないので、--out で書き出す")
+        }
+        env.writeOutData(file.data)
+    }
+
+    func fetchFile(item reference: String, name: String?) throws -> AgentFile {
+        if let agent = env.agent,
+           let response = try? agent.send(AgentRequest(kind: .file, command: "pm file", itemID: reference, name: name)) {
+            switch response.status {
+            case .ok:
+                if let file = response.file { return file }
+            case .denied:
+                throw AgentDenied(message: response.message)
+            case .error:
+                if let message = response.message { throw UsageError(message: message) }
+            case .locked:
+                env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
+            }
+        }
+        let (session, _) = try unlock()
+        let attachment = try session.contents.find(reference).attachment(named: name)
+        return AgentFile(name: attachment.name, data: attachment.data)
     }
 
     func cmdRemove(_ args: [String]) throws {

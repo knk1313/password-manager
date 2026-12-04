@@ -416,6 +416,26 @@ public final class AppModel: ObservableObject {
         emergencyKit = secretKey
     }
 
+    public func exportAttachment(_ attachment: Attachment) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = attachment.name
+        panel.showsHiddenFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try AppModel.write(attachment, to: url)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    static func write(_ attachment: Attachment, to url: URL) throws {
+        let manager = FileManager.default
+        if manager.fileExists(atPath: url.path) { try manager.removeItem(at: url) }
+        guard manager.createFile(atPath: url.path, contents: attachment.data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     public func copy(_ value: String) {
         clipboard.copy(value, clearAfter: clipboardSeconds)
     }

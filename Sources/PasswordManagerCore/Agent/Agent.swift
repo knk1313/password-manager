@@ -10,6 +10,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         case resolve
         case list
         case fill
+        case file
     }
 
     public var version: Int
@@ -18,6 +19,7 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     public var command: String
     public var url: String?
     public var itemID: String?
+    public var name: String?
 
     public init(references: [String], command: String) {
         self.version = 1
@@ -26,13 +28,14 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         self.command = command
     }
 
-    public init(kind: Kind, command: String, url: String? = nil, itemID: String? = nil) {
+    public init(kind: Kind, command: String, url: String? = nil, itemID: String? = nil, name: String? = nil) {
         self.version = 1
         self.kind = kind
         self.references = []
         self.command = command
         self.url = url
         self.itemID = itemID
+        self.name = name
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +46,17 @@ public struct AgentRequest: Codable, Equatable, Sendable {
         command = try container.decode(String.self, forKey: .command)
         url = try container.decodeIfPresent(String.self, forKey: .url)
         itemID = try container.decodeIfPresent(String.self, forKey: .itemID)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+    }
+}
+
+public struct AgentFile: Codable, Equatable, Sendable {
+    public var name: String
+    public var data: Data
+
+    public init(name: String, data: Data) {
+        self.name = name
+        self.data = data
     }
 }
 
@@ -87,19 +101,22 @@ public struct AgentResponse: Codable, Equatable, Sendable {
     public var message: String?
     public var items: [AgentItem]?
     public var credentials: AgentCredentials?
+    public var file: AgentFile?
 
     public init(
         status: Status,
         values: [String?]? = nil,
         message: String? = nil,
         items: [AgentItem]? = nil,
-        credentials: AgentCredentials? = nil
+        credentials: AgentCredentials? = nil,
+        file: AgentFile? = nil
     ) {
         self.status = status
         self.values = values
         self.message = message
         self.items = items
         self.credentials = credentials
+        self.file = file
     }
 
     public static func answering(_ request: AgentRequest, in contents: VaultContents, at date: Date = Date()) -> AgentResponse {
@@ -126,6 +143,14 @@ public struct AgentResponse: Codable, Equatable, Sendable {
                 status: .ok,
                 credentials: AgentCredentials(username: item.username, password: item.password, oneTimeCode: code)
             )
+        case .file:
+            do {
+                let item = try contents.find(request.itemID ?? "")
+                let attachment = try item.attachment(named: request.name)
+                return AgentResponse(status: .ok, file: AgentFile(name: attachment.name, data: attachment.data))
+            } catch {
+                return AgentResponse(status: .error, message: error.localizedDescription)
+            }
         }
     }
 
@@ -167,6 +192,7 @@ public enum AgentError: Error, Equatable, LocalizedError {
 
 public enum AgentSocket {
     public static let maxMessageBytes = 256 * 1024
+    public static let maxResponseBytes = 16 * 1024 * 1024
 
     public static func defaultPath(for store: VaultStore) -> String {
         store.url.deletingLastPathComponent().appendingPathComponent("agent.sock").path
@@ -225,10 +251,10 @@ public enum AgentSocket {
         }
     }
 
-    static func readLine(_ fd: Int32) -> Data? {
+    static func readLine(_ fd: Int32, limit: Int = maxMessageBytes) -> Data? {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while data.count <= maxMessageBytes {
+        while data.count <= limit {
             #if canImport(Darwin)
             let n = Darwin.read(fd, &buffer, buffer.count)
             #else
@@ -297,7 +323,7 @@ public struct AgentClient: Sendable {
         AgentSocket.setTimeout(fd, seconds: timeoutSeconds)
         var payload = try JSONEncoder().encode(request)
         payload.append(UInt8(ascii: "\n"))
-        guard AgentSocket.writeAll(fd, payload), let line = AgentSocket.readLine(fd) else {
+        guard AgentSocket.writeAll(fd, payload), let line = AgentSocket.readLine(fd, limit: AgentSocket.maxResponseBytes) else {
             throw AgentError.malformed
         }
         do {

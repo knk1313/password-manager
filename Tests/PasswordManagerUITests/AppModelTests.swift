@@ -251,6 +251,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.selectedItemID)
     }
 
+    func testAttachmentsSaveWithinLimitsAndExport() async throws {
+        let model = await makeUnlockedModel()
+        var item = Item(category: .document, title: "Dummy files")
+        item.attachments = [try Attachment(name: ".env", data: Data("DUMMY=dummy-value\n".utf8))]
+        model.save(item)
+        XCTAssertEqual(model.contents.item(id: item.id)?.attachments.map(\.name), [".env"])
+        XCTAssertNil(model.errorMessage)
+
+        var tooMuch = try XCTUnwrap(model.contents.item(id: item.id))
+        for index in 0..<5 {
+            tooMuch.attachments.append(try Attachment(name: "dummy-\(index).bin", data: Data(count: Attachment.maxBytes)))
+        }
+        model.save(tooMuch)
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertEqual(model.contents.item(id: item.id)?.attachments.count, 1)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pm-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("dummy-old".utf8).write(to: url)
+        try AppModel.write(try XCTUnwrap(model.contents.item(id: item.id)?.attachments.first), to: url)
+        XCTAssertEqual(try Data(contentsOf: url), Data("DUMMY=dummy-value\n".utf8))
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+    }
+
     func testChangesFromAnotherProcessAreReloaded() async throws {
         let model = await makeUnlockedModel()
         let key = try XCTUnwrap(model.secretKey)
