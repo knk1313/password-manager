@@ -22,8 +22,10 @@ final class AppModelTests: XCTestCase {
     var defaults: UserDefaults!
     var biometrics: FakeBiometrics!
     var pasteboard: NSPasteboard!
+    var revisions: InMemoryRevisionStore!
 
     override func setUp() async throws {
+        revisions = InMemoryRevisionStore()
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-ui-\(UUID().uuidString)")
         secretKeys = InMemorySecretKeyStore()
         let suite = "pm-ui-tests-\(UUID().uuidString)"
@@ -40,7 +42,7 @@ final class AppModelTests: XCTestCase {
 
     func makeModel() -> AppModel {
         AppModel(
-            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault")),
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: revisions),
             secretKeys: secretKeys,
             defaults: defaults,
             iterations: 1000,
@@ -55,6 +57,47 @@ final class AppModelTests: XCTestCase {
         await model.createVault(password: password, confirmation: password)
         model.emergencyKit = nil
         return model
+    }
+
+    func testOlderVaultAsksBeforeOpening() async throws {
+        let model = await makeUnlockedModel()
+        model.save(Item(category: .password, title: "A", password: "dummy-a"))
+        let vaultURL = directory.appendingPathComponent("vault.pmvault")
+        let older = try Data(contentsOf: vaultURL)
+        model.save(Item(category: .password, title: "B", password: "dummy-b"))
+        model.lock()
+        try older.write(to: vaultURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: vaultURL.path)
+
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertNotNil(model.olderVaultMessage)
+        model.rejectOlderVault()
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertNil(model.olderVaultMessage)
+
+        await model.unlock(password: password)
+        model.acceptOlderVault()
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertEqual(model.contents.items.map(\.title), ["A"])
+        model.lock()
+        await model.unlock(password: password)
+        XCTAssertEqual(model.phase, .unlocked)
+        XCTAssertNil(model.olderVaultMessage)
+    }
+
+    func testBackupAndRestoreFromSettings() async throws {
+        let model = await makeUnlockedModel()
+        model.save(Item(category: .password, title: "A", password: "dummy-a"))
+        model.makeSnapshot()
+        let snapshot = try XCTUnwrap(model.snapshots.first)
+        model.save(Item(category: .password, title: "B", password: "dummy-b"))
+        XCTAssertEqual(model.contents.items.count, 2)
+
+        model.restore(snapshot)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.contents.items.map(\.title), ["A"])
+        XCTAssertEqual(model.snapshots.count, 3)
     }
 
     func testStartsInSetupWithoutVault() {

@@ -76,6 +76,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var breachCheck: BreachCheckState = .notRun
     @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
     @Published public private(set) var agentProblem: String?
+    @Published public private(set) var olderVaultMessage: String?
+    @Published public private(set) var snapshots: [VaultSnapshot] = []
 
     public enum BreachCheckState: Equatable {
         case notRun
@@ -102,9 +104,10 @@ public final class AppModel: ObservableObject {
     private var idleTimer: Timer?
     private var agentServer: AgentServer?
     private var pendingAgentApprovals: [String: Task<Bool, Never>] = [:]
+    private var pendingOlder: (session: VaultSession, key: SecretKey)?
 
     public init(
-        store: VaultStore = VaultStore(url: VaultStore.defaultURL()),
+        store: VaultStore = VaultStore(url: VaultStore.defaultURL(), revisions: RevisionStores.platformDefault()),
         secretKeys: SecretKeyStore = SecretKeyStores.platformDefault(),
         defaults: UserDefaults = .standard,
         iterations: Int = KDFParameters.defaultIterations,
@@ -183,8 +186,9 @@ public final class AppModel: ObservableObject {
         let secretKeys = self.secretKeys
         let minimumIterations = self.minimumIterations
         do {
-            let (session, key, typed) = try await Task.detached(priority: .userInitiated) { () throws -> (VaultSession, SecretKey, Bool) in
+            let (session, key, typed, seen) = try await Task.detached(priority: .userInitiated) { () throws -> (VaultSession, SecretKey, Bool, Int?) in
                 let file = try store.read()
+                let seen = store.revisions?.lastSeen(vaultID: file.vaultID)
                 var typed = false
                 let key: SecretKey
                 if let stored = try? secretKeys.load(vaultID: file.vaultID) {
@@ -197,12 +201,17 @@ public final class AppModel: ObservableObject {
                     typed = true
                 }
                 let session = try VaultSession.unlock(
-                    store: store, password: password, secretKey: key, minimumIterations: minimumIterations
+                    store: store, password: password, secretKey: key, minimumIterations: minimumIterations, allowOlder: true
                 )
-                return (session, key, typed)
+                return (session, key, typed, seen)
             }.value
             if typed {
                 try? secretKeys.save(key, vaultID: session.vaultID)
+            }
+            if let seen, session.contents.revision < seen {
+                pendingOlder = (session, key)
+                olderVaultMessage = VaultError.olderThanSeen(seen: seen, found: session.contents.revision).localizedDescription
+                return
             }
             finishUnlock(session, key: key)
         } catch {
@@ -224,6 +233,49 @@ public final class AppModel: ObservableObject {
         } catch {
             errorMessage = nil
         }
+    }
+
+    public func acceptOlderVault() {
+        guard let pending = pendingOlder else { return }
+        pendingOlder = nil
+        olderVaultMessage = nil
+        do {
+            try pending.session.adoptCurrentFile()
+            finishUnlock(pending.session, key: pending.key)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func rejectOlderVault() {
+        pendingOlder = nil
+        olderVaultMessage = nil
+        errorMessage = "古い保管庫は開かなかった。設定のバックアップから戻すか、保管庫のファイルを確かめる"
+    }
+
+    public func refreshSnapshots() {
+        snapshots = store.snapshots()
+    }
+
+    public func makeSnapshot() {
+        do {
+            try store.makeSnapshot(at: now())
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        refreshSnapshots()
+    }
+
+    public func restore(_ snapshot: VaultSnapshot) {
+        guard let session else { return }
+        do {
+            try session.restore(snapshot)
+            contents = session.contents
+            selectedItemID = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        refreshSnapshots()
     }
 
     func finishUnlock(_ session: VaultSession, key: SecretKey) {

@@ -170,9 +170,17 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
 
 public struct VaultContents: Codable, Equatable, Sendable {
     public var items: [Item]
+    public var revision: Int
 
-    public init(items: [Item] = []) {
+    public init(items: [Item] = [], revision: Int = 0) {
         self.items = items
+        self.revision = revision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = try container.decode([Item].self, forKey: .items)
+        revision = try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
     }
 
     public var activeItems: [Item] { items.filter { !$0.isArchived } }

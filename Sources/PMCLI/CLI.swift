@@ -113,6 +113,10 @@ public struct CLI {
                                              pm:// の参照を解決して CMD を実行する
       pm passwd                              マスターパスワードを変える
       pm secret-key                          Secret Key を表示する（緊急キットの作り直し用）
+      pm backup                              いまの保管庫のバックアップを作る（保存のたびに1日1回は自動で作る）
+      pm backups                             バックアップの一覧
+      pm restore 名前                         バックアップの中身に戻す（戻す前の状態もバックアップに残す）
+      pm accept-older                        前に開いたものより古い保管庫を、自分で戻したものとして使う
       pm version
 
     保管庫の場所: $PM_VAULT、なければ \(VaultStore.defaultURL().path)
@@ -148,6 +152,10 @@ public struct CLI {
             case "run": return try cmdRun(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
+            case "backup": try cmdBackup(rest)
+            case "backups": try cmdBackups(rest)
+            case "restore": try cmdRestore(rest)
+            case "accept-older": try cmdAcceptOlder(rest)
             default:
                 throw UsageError(message: "知らないコマンド: \(command)（pm help で一覧）")
             }
@@ -180,12 +188,13 @@ public struct CLI {
         return key
     }
 
-    func unlock() throws -> (VaultSession, SecretKey) {
+    func unlock(allowOlder: Bool = false) throws -> (VaultSession, SecretKey) {
         let file = try env.store.read()
         let key = try secretKey(for: file.vaultID)
         let password = try env.prompt("マスターパスワード: ")
         let session = try VaultSession.unlock(
-            store: env.store, password: password, secretKey: key, minimumIterations: env.minimumIterations
+            store: env.store, password: password, secretKey: key, minimumIterations: env.minimumIterations,
+            allowOlder: allowOlder
         )
         if (try? env.secretKeys.load(vaultID: file.vaultID)) == nil {
             try? env.secretKeys.save(key, vaultID: file.vaultID)
@@ -545,5 +554,47 @@ public struct CLI {
         guard parsed.positionals.isEmpty else { throw UsageError(message: "secret-key は引数を取らない") }
         let (_, key) = try unlock()
         env.writeOut(key.formatted + "\n")
+    }
+
+    func cmdBackup(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "backup は引数を取らない") }
+        let snapshot = try env.store.makeSnapshot()
+        env.writeErr("バックアップを作った: \(snapshot.name)\n")
+    }
+
+    func cmdBackups(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "backups は引数を取らない") }
+        let snapshots = env.store.snapshots()
+        if snapshots.isEmpty {
+            env.writeErr("バックアップはまだない（\(env.store.snapshotsDirectory.path)）\n")
+            return
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone.current
+        for snapshot in snapshots {
+            env.writeOut("\(snapshot.name)\t\(formatter.string(from: snapshot.date))\n")
+        }
+    }
+
+    func cmdRestore(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "restore にはバックアップの名前を1つ渡す（pm backups で一覧）") }
+        let name = (parsed.positionals[0] as NSString).lastPathComponent
+        guard let snapshot = env.store.snapshots().first(where: { $0.name == name }) else {
+            throw UsageError(message: "そのバックアップはない: \(name)（pm backups で一覧）")
+        }
+        let (session, _) = try unlock(allowOlder: true)
+        try session.restore(snapshot)
+        env.writeErr("\(snapshot.name) の中身（\(session.contents.activeItems.count)件）に戻した。戻す前の状態もバックアップに残した\n")
+    }
+
+    func cmdAcceptOlder(_ args: [String]) throws {
+        let parsed = try parseArguments(args)
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "accept-older は引数を取らない") }
+        let (session, _) = try unlock(allowOlder: true)
+        try session.adoptCurrentFile()
+        env.writeErr("いまの保管庫（\(session.contents.activeItems.count)件）を最新として使う\n")
     }
 }
