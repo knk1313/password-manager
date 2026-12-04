@@ -120,6 +120,7 @@ public struct CLI {
                                              項目の一覧（値は出さない。--json は id・タイトル・種類・フォルダ・タグなど）
       pm tag 項目 [--add T]... [--remove T]...   タグを出す・付ける・外す
       pm get 項目 [--field F] [--copy]        値を出す（F の既定は password。username・notes・url・otp・public-key・カスタムフィールド名）
+      pm get 項目 --json [--reveal]           項目をフィールドと参照つきの JSON で出す（値は --reveal のときだけ）
       pm read pm://項目/フィールド [--copy]     参照の値を出す
       pm ref 項目 [フィールド]                  .env や pm run に書く参照（pm://項目/フィールド）を出す。値は出さない
       pm add タイトル [--category C] [--username U] [--url U] [--tag T]... [--generate] [--length N]
@@ -420,9 +421,7 @@ public struct CLI {
                     favorite: item.favorite, urls: item.urls, updatedAt: formatter.string(from: item.updatedAt)
                 )
             }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            env.writeOut(String(decoding: try encoder.encode(rows), as: UTF8.self) + "\n")
+            try writeJSON(rows)
             return
         }
         for item in listed {
@@ -458,9 +457,61 @@ public struct CLI {
         env.writeErr(result.tags.isEmpty ? "\(result.title) のタグを全部外した\n" : "\(result.title) のタグ: \(result.tags.joined(separator: "・"))\n")
     }
 
+    struct ItemField: Encodable {
+        var label: String
+        var field: String
+        var reference: String
+        var value: String?
+    }
+
+    struct ItemDetail: Encodable {
+        var id: String
+        var title: String
+        var category: String
+        var username: String
+        var folder: String
+        var tags: [String]
+        var favorite: Bool
+        var urls: [String]
+        var updatedAt: String
+        var fields: [ItemField]
+    }
+
+    func writeJSON<T: Encodable>(_ value: T) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        env.writeOut(String(decoding: try encoder.encode(value), as: UTF8.self) + "\n")
+    }
+
+    func cmdGetJSON(_ name: String, reveal: Bool) throws {
+        let (session, _) = try unlock()
+        let contents = session.contents
+        let item = try contents.find(name)
+        let now = env.now()
+        let fields: [ItemField] = try contents.referenceFields(for: item).map { field in
+            let reference = contents.reference(for: item, field: field.field)
+            let value: String? = try reveal ? reference.resolve(in: contents, at: now) : nil
+            return ItemField(label: field.label, field: field.field, reference: reference.description, value: value)
+        }
+        try writeJSON(ItemDetail(
+            id: item.id.uuidString.lowercased(), title: item.title, category: item.category.rawValue,
+            username: item.username, folder: contents.folderName(of: item), tags: item.tags,
+            favorite: item.favorite, urls: item.urls, updatedAt: ISO8601DateFormatter().string(from: item.updatedAt),
+            fields: fields
+        ))
+    }
+
     func cmdGet(_ args: [String]) throws {
-        let parsed = try parseArguments(args, values: ["field"], flags: ["copy"])
+        let parsed = try parseArguments(args, values: ["field"], flags: ["copy", "json", "reveal"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "get には項目を1つ渡す") }
+        if parsed.has("json") {
+            guard parsed.value("field") == nil, !parsed.has("copy") else {
+                throw UsageError(message: "--json は --field・--copy と一緒に使えない")
+            }
+            try cmdGetJSON(parsed.positionals[0], reveal: parsed.has("reveal"))
+            return
+        }
+        guard !parsed.has("reveal") else { throw UsageError(message: "--reveal は --json と一緒に使う") }
         let reference = SecretReference(item: parsed.positionals[0], field: parsed.value("field") ?? "password")
         try output(resolveOne(reference, command: "pm get"), copy: parsed.has("copy"))
     }

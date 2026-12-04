@@ -917,6 +917,28 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("autofill"), 2)
     }
 
+    func testGetJSONShowsFieldsAndRevealsValuesOnlyWhenAsked() throws {
+        let h = try initialized()
+        h.run("add", "Dummy GitHub", "--category", "api", "--username", "dummy-user", "--tag", "dummy-tag", answers: [pw], stdin: "dummy-token-1\n")
+        XCTAssertEqual(h.run("get", "Dummy GitHub", "--json", answers: [pw]), 0, h.err)
+        XCTAssertFalse(h.out.contains("dummy-token-1"))
+        let hidden = try JSONSerialization.jsonObject(with: Data(h.out.utf8)) as? [String: Any]
+        XCTAssertEqual(hidden?["title"] as? String, "Dummy GitHub")
+        XCTAssertEqual(hidden?["category"] as? String, "apiCredential")
+        XCTAssertEqual(hidden?["tags"] as? [String], ["dummy-tag"])
+        let fields = hidden?["fields"] as? [[String: Any]]
+        XCTAssertEqual(fields?.map { $0["field"] as? String }, ["username", "password"])
+        XCTAssertEqual(fields?.last?["reference"] as? String, "pm://Dummy%20GitHub/password")
+        XCTAssertNil(fields?.last?["value"])
+        XCTAssertEqual(h.run("get", "Dummy GitHub", "--json", "--reveal", answers: [pw]), 0, h.err)
+        let shown = try JSONSerialization.jsonObject(with: Data(h.out.utf8)) as? [String: Any]
+        let values = (shown?["fields"] as? [[String: Any]])?.map { $0["value"] as? String }
+        XCTAssertEqual(values, ["dummy-user", "dummy-token-1"])
+        XCTAssertEqual(h.run("get", "Dummy GitHub", "--json", "--copy"), 2)
+        XCTAssertEqual(h.run("get", "Dummy GitHub", "--json", "--field", "username"), 2)
+        XCTAssertEqual(h.run("get", "Dummy GitHub", "--reveal"), 2)
+    }
+
     func testRefPrintsReferencesWithoutValues() throws {
         let h = try initialized()
         h.run("add", "Dummy GitHub", "--category", "api", "--username", "dummy-user", answers: [pw], stdin: "dummy-token-1\n")
