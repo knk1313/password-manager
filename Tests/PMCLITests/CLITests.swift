@@ -57,6 +57,7 @@ final class Harness {
     var answers: [String] = []
     var stdin = ""
     var stdinIsTTY = true
+    var stdoutIsTTY = false
     var out = ""
     var err = ""
     var files: [String: String] = [:]
@@ -90,7 +91,7 @@ final class Harness {
             writeOut: { self.out += $0 },
             writeErr: { self.err += $0 },
             stdinIsTTY: stdinIsTTY,
-            stdoutIsTTY: false,
+            stdoutIsTTY: stdoutIsTTY,
             prompt: { _ in
                 guard !self.answers.isEmpty else { throw UsageError(message: "テストで入力が足りない") }
                 return self.answers.removeFirst()
@@ -262,6 +263,57 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("inject", stdin: "x={{ pm://myapp/GITHUB_TOKEN }}"), 0, h.err)
         XCTAssertEqual(h.out, "x=dummy-from-app")
         XCTAssertEqual(agent.requests, [AgentRequest(references: ["pm://myapp/GITHUB_TOKEN"], command: "pm inject")])
+    }
+
+    func testExportAlwaysAsksAndRoundTripsThroughJSON() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "Dummy site", "--url", "https://example.com", "--username", "dummy-user", answers: [pw], stdin: "dummy-pass-1"), 0, h.err)
+        XCTAssertEqual(h.run("set", "myapp", "GITHUB_TOKEN", "--create", answers: [pw], stdin: "dummy-gh-token\n"), 0, h.err)
+        h.dataFiles["/dummy/cert.pem"] = Data("dummy-cert".utf8)
+        XCTAssertEqual(h.run("attach", "myapp", "/dummy/cert.pem", answers: [pw]), 0, h.err)
+
+        let agent = FakeAgent(AgentResponse(status: .ok, values: ["dummy-from-app"]))
+        h.agent = agent
+        XCTAssertNotEqual(h.run("export", "--format", "csv"), 0)
+        XCTAssertTrue(agent.requests.isEmpty)
+        XCTAssertEqual(h.outData, Data())
+
+        XCTAssertEqual(h.run("export", "--format", "csv", answers: [pw]), 0, h.err)
+        let csv = String(decoding: h.outData, as: UTF8.self)
+        XCTAssertTrue(csv.hasPrefix("\"title\",\"url\",\"username\",\"password\""))
+        XCTAssertTrue(csv.contains("\"Dummy site\",\"https://example.com\",\"dummy-user\",\"dummy-pass-1\""))
+        XCTAssertTrue(csv.contains("GITHUB_TOKEN: dummy-gh-token"))
+        XCTAssertTrue(h.err.contains("2件を書き出した"))
+        XCTAssertTrue(h.err.contains("添付ファイル 1個"))
+        XCTAssertTrue(agent.requests.isEmpty)
+
+        h.stdoutIsTTY = true
+        XCTAssertEqual(h.run("export", "--format", "json"), 2)
+        XCTAssertTrue(h.err.contains("--out"))
+        h.stdoutIsTTY = false
+        XCTAssertEqual(h.run("export", "--format", "xml"), 2)
+
+        let out = h.directory.appendingPathComponent("vault.json").path
+        XCTAssertEqual(h.run("export", "--format", "json", "--out", out, answers: [pw]), 0, h.err)
+        let permissions = try FileManager.default.attributesOfItem(atPath: out)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertEqual(h.run("export", "--format", "json", "--out", out), 2)
+        XCTAssertTrue(h.err.contains("--force"))
+
+        let fresh = try initialized()
+        fresh.dataFiles["vault.json"] = try Data(contentsOf: URL(fileURLWithPath: out))
+        XCTAssertEqual(fresh.run("import-json", "vault.json", "--dry-run"), 0, fresh.err)
+        XCTAssertTrue(fresh.out.contains("login\tDummy site\tdummy-user"))
+        XCTAssertEqual(fresh.run("import-json", "vault.json", answers: [pw]), 0, fresh.err)
+        XCTAssertTrue(fresh.err.contains("2件を取り込んだ"))
+        XCTAssertEqual(fresh.run("file", "myapp", "cert.pem", answers: [pw]), 0, fresh.err)
+        XCTAssertEqual(fresh.outData, Data("dummy-cert".utf8))
+        XCTAssertEqual(fresh.run("import-json", "vault.json", answers: [pw]), 0, fresh.err)
+        XCTAssertTrue(fresh.err.contains("もうある項目 2件"))
+
+        fresh.files["other.json"] = "{\"items\":[]}"
+        XCTAssertEqual(fresh.run("import-json", "other.json"), 2)
+        XCTAssertTrue(fresh.err.contains("書き出した JSON ではない"))
     }
 
     func testFileComesFromTheAppWhenUnlocked() throws {

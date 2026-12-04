@@ -135,6 +135,9 @@ public struct CLI {
       pm import-env FILE --item タイトル [--force]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
       pm import-csv FILE [--dry-run]          1Password・Apple パスワード・Chrome・Bitwarden・Firefox の CSV を取り込む
+      pm export --format csv|json [--out F] [--force]
+                                             保管庫を平文で書き出す（毎回マスターパスワードを聞く。--out は 0600）
+      pm import-json FILE [--dry-run]         pm export --format json で書いたファイルを取り込む
       pm run [--env-file F]... [--mask] -- CMD [ARGS...]
                                              pm:// の参照を解決して CMD を実行する
       pm inject [--in F] [--out F] [--force]   ひな形の {{ pm://項目/フィールド }} を値に置き換えて出す（--out は 0600）
@@ -182,6 +185,8 @@ public struct CLI {
             case "gen": try cmdGen(rest)
             case "import-env": try cmdImportEnv(rest)
             case "import-csv": try cmdImportCSV(rest)
+            case "import-json": try cmdImportJSON(rest)
+            case "export": try cmdExport(rest)
             case "run": return try cmdRun(rest)
             case "passwd": try cmdPasswd(rest)
             case "secret-key": try cmdSecretKey(rest)
@@ -670,6 +675,58 @@ public struct CLI {
             counts = CSVImporter.merge(result.items, into: &contents)
         }
         env.writeErr("\(counts.added)件を取り込んだ（同じ項目 \(counts.duplicates)件と空の行 \(result.skippedEmpty)件は飛ばした）。平文の \(path) は消しておく\n")
+    }
+
+    func cmdExport(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["format", "out"], flags: ["force"])
+        guard parsed.positionals.isEmpty else { throw UsageError(message: "使い方: pm export --format csv|json [--out FILE] [--force]") }
+        guard let name = parsed.value("format"), let format = ExportFormat(rawValue: name.lowercased()) else {
+            throw UsageError(message: "--format で csv か json を選ぶ")
+        }
+        if parsed.has("force") && parsed.value("out") == nil {
+            throw UsageError(message: "--force は --out と一緒に使う")
+        }
+        let out = parsed.value("out")
+        if out == nil && env.stdoutIsTTY {
+            throw UsageError(message: "平文のパスワードを画面には出さない。--out でファイルに書くか、パイプで渡す")
+        }
+        if let out, !parsed.has("force"), FileManager.default.fileExists(atPath: out) {
+            throw UsageError(message: "\(out) はもうある（上書きするなら --force）")
+        }
+        env.writeErr("保管庫の中身を平文で書き出す。確かめるため、マスターパスワードを入れる\n")
+        let (session, _) = try unlock()
+        let result = try VaultExport.export(session.contents, as: format, at: env.now())
+        if let out {
+            try env.writeNewFile(out, result.data, parsed.has("force"))
+        } else {
+            env.writeOutData(result.data)
+        }
+        env.writeErr(result.summary + "\n")
+    }
+
+    func cmdImportJSON(_ args: [String]) throws {
+        let parsed = try parseArguments(args, flags: ["dry-run"])
+        guard parsed.positionals.count == 1 else { throw UsageError(message: "import-json には pm export --format json で書いたファイルを1つ渡す") }
+        let path = parsed.positionals[0]
+        let items: [Item]
+        do {
+            items = try VaultExport.items(fromJSON: env.readData(path))
+        } catch let error as ExportFileError {
+            throw UsageError(message: "\(path): \(error.localizedDescription)")
+        }
+        if parsed.has("dry-run") {
+            for item in items {
+                env.writeOut("\(item.category.rawValue)\t\(item.title)\t\(item.username)\n")
+            }
+            env.writeErr("\(items.count)件が入っている。保管庫は変えていない\n")
+            return
+        }
+        let (session, _) = try unlock()
+        var counts = (added: 0, existing: 0)
+        try session.modify { contents in
+            counts = try VaultExport.merge(items, into: &contents)
+        }
+        env.writeErr("\(counts.added)件を取り込んだ（もうある項目 \(counts.existing)件は飛ばした）。平文の \(path) は消しておく\n")
     }
 
     func cmdRun(_ args: [String]) throws -> Int32 {

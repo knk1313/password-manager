@@ -58,6 +58,18 @@ struct RootView: View {
         } message: {
             Text(model.importMessage ?? "")
         }
+        .alert("書き出しました", isPresented: Binding(
+            get: { model.exportMessage != nil },
+            set: { if !$0 { model.exportMessage = nil } }
+        )) {
+            Button("OK") { model.exportMessage = nil }
+        } message: {
+            Text(model.exportMessage ?? "")
+        }
+        .sheet(isPresented: $model.showingExport) {
+            ExportView()
+                .environmentObject(model)
+        }
     }
 }
 
@@ -78,6 +90,8 @@ struct VaultCommands: Commands {
         }
         CommandGroup(after: .importExport) {
             Button("パスワードを CSV から読み込む…") { chooseCSV() }
+                .disabled(model.phase != .unlocked)
+            Button("保管庫を書き出す…") { model.showingExport = true }
                 .disabled(model.phase != .unlocked)
         }
     }

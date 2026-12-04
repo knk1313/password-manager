@@ -276,6 +276,36 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(permissions?.intValue, 0o600)
     }
 
+    func testExportNeedsTheMasterPasswordAgain() async throws {
+        let model = await makeUnlockedModel()
+        model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))
+
+        do {
+            _ = try await model.exportVault(format: .csv, password: "dummy-wrong-password")
+            XCTFail("違うパスワードで書き出せた")
+        } catch {
+            XCTAssertEqual(error as? VaultError, .wrongPasswordOrSecretKey)
+        }
+
+        let result = try await model.exportVault(format: .csv, password: password)
+        XCTAssertEqual(result.itemCount, model.contents.items.count)
+        XCTAssertTrue(String(decoding: result.data, as: UTF8.self).contains("dummy-pass-1"))
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pm-vault-export-\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try model.saveExport(result, to: url)
+        XCTAssertEqual(try Data(contentsOf: url), result.data)
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertTrue(model.exportMessage?.contains(url.lastPathComponent) ?? false)
+
+        model.lock()
+        do {
+            _ = try await model.exportVault(format: .json, password: password)
+            XCTFail("ロック中に書き出せた")
+        } catch {}
+    }
+
     func testChangesFromAnotherProcessAreReloaded() async throws {
         let model = await makeUnlockedModel()
         let key = try XCTUnwrap(model.secretKey)
