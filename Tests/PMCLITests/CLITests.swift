@@ -733,6 +733,40 @@ final class CLITests: XCTestCase {
         XCTAssertNotEqual(h.run("versions", "restore", "GitHub", answers: [pw]), 0)
     }
 
+    func testEditChangesTitleUsernameAndURLs() throws {
+        let h = try initialized()
+        XCTAssertEqual(h.run("add", "GitHub", "--username", "dummy-user", "--url", "https://github.com", answers: [pw], stdin: "dummy-pass"), 0, h.err)
+        XCTAssertEqual(h.run("add", "GitLab", answers: [pw], stdin: "dummy-pass-2"), 0, h.err)
+
+        XCTAssertEqual(h.run("edit", "GitHub", "--title", "GitHub Work", "--username", "dummy-other", "--add-url", "https://gist.github.com", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("タイトル・ユーザー名・URLを変えた"), h.err)
+        XCTAssertEqual(h.run("get", "GitHub Work", "--field", "username", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-other")
+        XCTAssertEqual(h.run("get", "GitHub Work", "--field", "url", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "https://github.com")
+        XCTAssertEqual(h.run("get", "GitHub Work", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "dummy-pass")
+
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--remove-url", "https://github.com", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "GitHub Work", "--field", "url", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "https://gist.github.com")
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--url", "https://github.com/dummy", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.run("get", "GitHub Work", "--field", "url", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out, "https://github.com/dummy")
+
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--username", "dummy-other", answers: [pw]), 0, h.err)
+        XCTAssertTrue(h.err.contains("変わったところはない"), h.err)
+        XCTAssertEqual(h.run("versions", "GitHub Work", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.split(separator: "\n").count, 3, h.out)
+
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--title", "gitlab", answers: [pw]), 2)
+        XCTAssertTrue(h.err.contains("もうある"), h.err)
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--remove-url", "https://example.com", answers: [pw]), 2)
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--url", "https://a.example", "--add-url", "https://b.example"), 2)
+        XCTAssertEqual(h.run("edit", "GitHub Work"), 2)
+        XCTAssertEqual(h.run("edit", "GitHub Work", "--title", " "), 2)
+    }
+
     func testDuplicateCopiesValuesIntoTheSameFolder() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("folder", "create", "Work", answers: [pw]), 0, h.err)
