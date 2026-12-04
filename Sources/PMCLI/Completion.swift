@@ -27,6 +27,7 @@ enum Completion {
         ("folder", "フォルダを作る・変える・消す"),
         ("trash", "最近削除した項目"),
         ("history", "前の値を出す・戻す"),
+        ("activity", "アプリ経由で保管庫を使った記録を出す"),
         ("versions", "以前の内容を出す・戻す"),
         ("expire", "期限を付ける・外す"),
         ("autofill", "Chrome で入力する範囲"),

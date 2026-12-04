@@ -172,6 +172,8 @@ public struct CLI {
       pm history restore 項目 番号             前の値に戻す（いまの値も履歴に残す）
       pm versions 項目                          タイトル・ユーザー名・URL・メモ・タグの以前の内容を出す
       pm versions restore 項目 番号            以前の内容に戻す（値はそのまま、いまの内容も残す）
+      pm activity [--agent 名前] [--limit N] [--json] | --clear
+                                             AI エージェント・pm・Chrome 拡張がアプリ経由で保管庫を使った記録（値は出ない）
       pm expire 項目 YYYY-MM-DD|none          項目の期限を付ける・外す（その日から期限切れ）
       pm autofill 項目 [anywhere|host|never]   Chrome で入力する範囲を出す・変える（サイト全体・そのホストだけ・入力しない）
       pm watchtower [--ignored | --score]      弱い・使い回し・http・期限・2段階認証・漏えいしたサイトの問題を出す（--score で 1000点満点のスコア）
@@ -251,6 +253,7 @@ public struct CLI {
             case "trash": try cmdTrash(rest)
             case "history": try cmdHistory(rest)
             case "versions": try cmdVersions(rest)
+            case "activity": try cmdActivity(rest)
             case "edit": try cmdEdit(rest)
             case "duplicate", "dup": try cmdDuplicate(rest)
             case "share": try cmdShare(rest)
@@ -1317,6 +1320,59 @@ public struct CLI {
             shown += 1
         }
         if shown == 0 { env.writeErr("\(item.title) に前の値はない\n") }
+    }
+
+    struct ActivityRow: Encodable {
+        var date: String
+        var outcome: String
+        var kind: String
+        var targets: [String]
+        var requester: String
+        var command: String
+        var message: String?
+
+        init(_ entry: AgentActivity) {
+            date = ISO8601DateFormatter().string(from: entry.date)
+            outcome = entry.outcome.rawValue
+            kind = entry.kind
+            targets = entry.targets
+            requester = entry.requester
+            command = entry.command
+            message = entry.message
+        }
+    }
+
+    func cmdActivity(_ args: [String]) throws {
+        let parsed = try parseArguments(args, values: ["limit", "agent"], flags: ["json", "clear"])
+        guard parsed.positionals.isEmpty else {
+            throw UsageError(message: "使い方: pm activity [--agent 名前] [--limit N] [--json] | --clear")
+        }
+        if parsed.has("clear") { try refuseForCodingAgent("利用履歴の削除") }
+        var limit = 50
+        if let text = parsed.value("limit") {
+            guard let number = Int(text), number > 0 else { throw UsageError(message: "--limit は1以上の数") }
+            limit = number
+        }
+        let (session, _) = try unlock()
+        let store = AgentActivityStore(directory: env.store.supportDirectory, vaultKeyData: session.vaultKeyData)
+        if parsed.has("clear") {
+            store.removeAll()
+            env.writeErr("利用履歴を消した\n")
+            return
+        }
+        let entries = Array(store.load().filtered(requester: parsed.value("agent")).prefix(limit))
+        if parsed.has("json") {
+            try writeJSON(entries.map(ActivityRow.init))
+            return
+        }
+        if entries.isEmpty {
+            env.writeErr("記録はまだない（アプリ経由の利用だけを残す）\n")
+            return
+        }
+        for entry in entries {
+            let columns = [CLI.historyDate(entry.date), entry.outcome.label, entry.kind, entry.targetText, entry.requester, entry.command]
+            env.writeOut(columns.joined(separator: "\t") + "\n")
+        }
     }
 
     func cmdVersions(_ args: [String]) throws {

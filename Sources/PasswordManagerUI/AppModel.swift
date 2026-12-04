@@ -99,6 +99,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var breachedSites: BreachedSites?
     @Published public private(set) var siteBreachCheck: BreachCheckState = .notRun
     @Published public private(set) var agentGrants: [String: AgentGrant] = [:]
+    @Published public private(set) var agentActivity = AgentActivityLog()
     @Published public private(set) var agentProblem: String?
     @Published public private(set) var sshAgentProblem: String?
     @Published public private(set) var olderVaultMessage: String?
@@ -513,6 +514,7 @@ public final class AppModel: ObservableObject {
         emergencyKit = nil
         largeType = nil
         agentGrants = [:]
+        agentActivity = AgentActivityLog()
         phase = .locked
         if !touchIDEnabled { forgetQuickUnlock() }
         refreshLockState()
@@ -1186,6 +1188,34 @@ public final class AppModel: ObservableObject {
     public func handleAgentRequest(_ request: AgentRequest, from peer: AgentPeer) async -> AgentResponse {
         guard cliIntegrationEnabled, phase == .unlocked else { return AgentResponse(status: .locked) }
         let terminal = terminalSession(peer)
+        let response = await answerAgentRequest(request, terminal: terminal)
+        recordAgentActivity(request, response: response, terminal: terminal)
+        return response
+    }
+
+    var agentActivityStore: AgentActivityStore? {
+        session.map { AgentActivityStore(directory: store.supportDirectory, vaultKeyData: $0.vaultKeyData) }
+    }
+
+    func recordAgentActivity(_ request: AgentRequest, response: AgentResponse, terminal: TerminalSession) {
+        guard let activityStore = agentActivityStore else { return }
+        let date = now()
+        let activity = AgentActivity(request, response: response, requester: terminal.name, contents: contents, at: date)
+        if let log = try? activityStore.append(activity, now: date) {
+            agentActivity = log
+        }
+    }
+
+    public func loadAgentActivity() {
+        agentActivity = agentActivityStore?.load() ?? AgentActivityLog()
+    }
+
+    public func clearAgentActivity() {
+        agentActivityStore?.removeAll()
+        agentActivity = AgentActivityLog()
+    }
+
+    func answerAgentRequest(_ request: AgentRequest, terminal: TerminalSession) async -> AgentResponse {
         if !hasValidGrant(terminal.key) {
             let purpose: String
             switch request.kind {
