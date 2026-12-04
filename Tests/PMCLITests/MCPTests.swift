@@ -50,7 +50,7 @@ final class MCPTests: XCTestCase {
         XCTAssertNotNil((first["capabilities"] as? [String: Any])?["tools"])
         XCTAssertTrue((first["instructions"] as? String)?.contains("pm://") ?? false)
         let tools = try XCTUnwrap((replies[1]["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["list_items", "run_command", "ask_user_for_secret", "save_secret", "env_status", "import_env"])
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["list_items", "run_command", "ask_user_for_secret", "save_secret", "generate_secret", "env_status", "import_env"])
         XCTAssertNotNil(replies[2]["result"] as? [String: Any])
         XCTAssertEqual((replies[3]["error"] as? [String: Any])?["code"] as? Int, -32601)
         XCTAssertEqual((replies[4]["error"] as? [String: Any])?["code"] as? Int, -32700)
@@ -204,5 +204,27 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(agent.requests.last?.command, "dummy-client から pm mcp import_env /proj/.env SERVICE_TOKEN")
         XCTAssertTrue(try toolText(replies[2]).0.contains("Nothing changed"))
         XCTAssertTrue(try toolText(replies[3]).1)
+    }
+
+    func testGenerateSecretSavesAValueItNeverReturns() throws {
+        let h = try initialized()
+        let agent = FakeAgent(AgentResponse(status: .ok))
+        h.agent = agent
+        let replies = try serve(h, [
+            initialize,
+            request(2, "tools/call", ["name": "generate_secret", "arguments": ["item": "Local DB", "field": "POSTGRES_PASSWORD", "length": 40, "symbols": false]]),
+            request(3, "tools/call", ["name": "generate_secret", "arguments": ["item": "Local DB", "field": "X", "length": 3]]),
+        ])
+        let (text, isError) = try toolText(replies[1])
+        XCTAssertFalse(isError, text)
+        XCTAssertTrue(text.contains("pm://Local%20DB/POSTGRES_PASSWORD"), text)
+        let value = try XCTUnwrap(agent.requests.first?.value)
+        XCTAssertEqual(value.count, 40)
+        XCTAssertTrue(value.allSatisfy { $0.isLetter || $0.isNumber }, value)
+        XCTAssertFalse(h.out.contains(value))
+        XCTAssertEqual(agent.requests.first?.kind, .store)
+        XCTAssertEqual(agent.requests.first?.create, true)
+        XCTAssertTrue(try toolText(replies[2]).1)
+        XCTAssertEqual(agent.requests.count, 1)
     }
 }
