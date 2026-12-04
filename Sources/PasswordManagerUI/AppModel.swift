@@ -24,6 +24,7 @@ public enum SettingsKey {
     public static let cliIntegration = "cliIntegrationEnabled"
     public static let sshAgent = "sshAgentEnabled"
     public static let itemSort = "itemSort"
+    public static let siteIcons = "siteIconsEnabled"
 
     static let defaults: [String: Any] = [
         autoLockMinutes: 10,
@@ -34,6 +35,7 @@ public enum SettingsKey {
         cliIntegration: false,
         sshAgent: false,
         itemSort: ItemSort.title.rawValue,
+        siteIcons: true,
     ]
 }
 
@@ -97,6 +99,8 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var sshAgentProblem: String?
     @Published public private(set) var olderVaultMessage: String?
     @Published public private(set) var snapshots: [VaultSnapshot] = []
+    @Published public private(set) var siteIcons: [String: Data] = [:]
+    @Published public private(set) var isRefreshingSiteIcons = false
     @Published public private(set) var usage = UsageLog()
     @Published public var itemSort: ItemSort = .title {
         didSet { defaults.set(itemSort.rawValue, forKey: SettingsKey.itemSort) }
@@ -123,6 +127,7 @@ public final class AppModel: ObservableObject {
     let fetchTwoFactorList: @Sendable () async throws -> Data
     let scanQRCodes: @Sendable () async throws -> [String]
     let fetchBreachList: @Sendable () async throws -> Data
+    let fetchSiteIcon: @Sendable (String) async -> Data?
 
     private var session: VaultSession?
     private(set) var secretKey: SecretKey?
@@ -147,7 +152,8 @@ public final class AppModel: ObservableObject {
         now: @escaping () -> Date = Date.init,
         fetchTwoFactorList: @escaping @Sendable () async throws -> Data = AppModel.downloadTwoFactorList,
         scanQRCodes: @escaping @Sendable () async throws -> [String] = QRCodeReader.scanScreens,
-        fetchBreachList: @escaping @Sendable () async throws -> Data = AppModel.downloadBreachList
+        fetchBreachList: @escaping @Sendable () async throws -> Data = AppModel.downloadBreachList,
+        fetchSiteIcon: @escaping @Sendable (String) async -> Data? = AppModel.downloadSiteIcon
     ) {
         defaults.register(defaults: SettingsKey.defaults)
         self.store = store
@@ -162,6 +168,7 @@ public final class AppModel: ObservableObject {
         self.fetchTwoFactorList = fetchTwoFactorList
         self.scanQRCodes = scanQRCodes
         self.fetchBreachList = fetchBreachList
+        self.fetchSiteIcon = fetchSiteIcon
         self.itemSort = ItemSort(rawValue: defaults.string(forKey: SettingsKey.itemSort) ?? "") ?? .title
         self.phase = store.exists ? .locked : .setup
         refreshLockState()
@@ -364,12 +371,102 @@ public final class AppModel: ObservableObject {
         if breachedSites == nil { loadCachedBreaches() }
         usage = UsageLog.load(from: usageURL, vaultID: session.vaultID)
         usage.keepOnly(Set(contents.items.map(\.id)))
+        loadCachedSiteIcons()
         if touchIDEnabled && biometrics.isAvailable {
             quickUnlockKey = session.vaultKeyData
             let hours = max(1, defaults.integer(forKey: SettingsKey.quickUnlockHours))
             quickUnlockExpiry = Date().addingTimeInterval(TimeInterval(hours * 3600))
         }
         phase = .unlocked
+    }
+
+    public var siteIconsEnabled: Bool {
+        get { defaults.bool(forKey: SettingsKey.siteIcons) }
+        set {
+            objectWillChange.send()
+            defaults.set(newValue, forKey: SettingsKey.siteIcons)
+            if newValue {
+                loadCachedSiteIcons()
+            } else {
+                siteIcons = [:]
+                try? FileManager.default.removeItem(at: siteIconDirectory)
+            }
+        }
+    }
+
+    public var siteIconDirectory: URL {
+        store.supportDirectory.appendingPathComponent("icons", isDirectory: true)
+    }
+
+    var siteIconCache: SiteIconCache? {
+        guard let session else { return nil }
+        return SiteIconCache(directory: siteIconDirectory, vaultKeyData: session.vaultKeyData)
+    }
+
+    var siteIconHosts: [String] {
+        Array(Set(contents.items.compactMap(SiteIcons.host(for:)))).sorted()
+    }
+
+    public func siteIcon(for item: Item) -> Data? {
+        SiteIcons.host(for: item).flatMap { siteIcons[$0] }
+    }
+
+    func loadCachedSiteIcons() {
+        guard siteIconsEnabled, let cache = siteIconCache else { return }
+        var found: [String: Data] = [:]
+        for host in siteIconHosts {
+            if let data = cache.image(for: host) { found[host] = data }
+        }
+        siteIcons = found
+    }
+
+    public func refreshSiteIcons() async {
+        guard siteIconsEnabled, phase == .unlocked, !isRefreshingSiteIcons, let cache = siteIconCache else { return }
+        let date = now()
+        let hosts = siteIconHosts.filter { cache.needsDownload($0, now: date) }
+        guard !hosts.isEmpty else { return }
+        isRefreshingSiteIcons = true
+        defer { isRefreshingSiteIcons = false }
+        let fetch = fetchSiteIcon
+        var index = 0
+        while index < hosts.count {
+            let batch = Array(hosts[index..<min(index + 4, hosts.count)])
+            index += batch.count
+            let results = await withTaskGroup(of: (String, Data?).self) { group in
+                for host in batch {
+                    group.addTask { (host, await fetch(host)) }
+                }
+                var collected: [(String, Data?)] = []
+                for await result in group { collected.append(result) }
+                return collected
+            }
+            guard phase == .unlocked, siteIconsEnabled, let current = siteIconCache else { return }
+            for (host, data) in results {
+                let image = data.flatMap { SiteIcons.isImage($0) ? $0 : nil }
+                try? current.store(image, for: host, at: date)
+                if let image { siteIcons[host] = image }
+            }
+        }
+    }
+
+    nonisolated public static func downloadSiteIcon(host: String) async -> Data? {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        for url in SiteIcons.candidates(for: host) {
+            var request = URLRequest(url: url)
+            request.setValue("password-manager", forHTTPHeaderField: "User-Agent")
+            guard let result = try? await session.data(for: request),
+                  let http = result.1 as? HTTPURLResponse, http.statusCode == 200,
+                  http.url?.scheme == "https",
+                  SiteIcons.isImage(result.0)
+            else { continue }
+            return result.0
+        }
+        return nil
     }
 
     public var usageURL: URL {
@@ -393,6 +490,7 @@ public final class AppModel: ObservableObject {
         session = nil
         contents = VaultContents()
         usage = UsageLog()
+        siteIcons = [:]
         selectedItemID = nil
         searchText = ""
         compromisedPasswords = []

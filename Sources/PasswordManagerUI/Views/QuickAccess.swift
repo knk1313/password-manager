@@ -251,8 +251,7 @@ struct QuickAccessRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: item.category.symbolName)
-                .frame(width: 24)
+            ItemIcon(item: item, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
                 if !item.subtitle.isEmpty {

@@ -242,3 +242,26 @@ struct ErrorBanner: View {
         }
     }
 }
+
+struct ItemIcon: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    var size: CGFloat = 28
+
+    var body: some View {
+        Group {
+            if let data = model.siteIcon(for: item), let image = NSImage(data: data) {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .padding(size * 0.14)
+            } else {
+                Image(systemName: item.category.symbolName)
+                    .font(size >= 40 ? .title : .body)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: size * 0.22))
+    }
+}

@@ -174,10 +174,7 @@ struct ItemDetailView: View {
 
     var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: item.category.symbolName)
-                .font(.title)
-                .frame(width: 48, height: 48)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            ItemIcon(item: item, size: 48)
             VStack(alignment: .leading) {
                 Text(item.title)
                     .font(.title.bold())

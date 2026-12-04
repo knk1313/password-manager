@@ -431,6 +431,51 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.generatedPasswords.isEmpty)
     }
 
+    func testSiteIconsAreFetchedOnceAndKeptEncrypted() async throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("dummy-icon".utf8)
+        let fetched = Box<[String]>([])
+        let model = AppModel(
+            store: VaultStore(url: directory.appendingPathComponent("vault.pmvault"), revisions: revisions),
+            secretKeys: secretKeys,
+            defaults: defaults,
+            iterations: 1000,
+            minimumIterations: 1000,
+            biometrics: biometrics,
+            clipboard: ClipboardManager(pasteboard: pasteboard),
+            fetchSiteIcon: { host in
+                fetched.mutate { $0.append(host) }
+                return host == "dummy.example.com" ? png : nil
+            }
+        )
+        await model.createVault(password: password, confirmation: password)
+        let site = Item(category: .login, title: "Dummy", username: "dummy-user", password: "dummy-pass", urls: ["https://dummy.example.com/login"])
+        let missing = Item(category: .login, title: "Missing", username: "dummy-user", password: "dummy-pass", urls: ["https://missing.example.com"])
+        let local = Item(category: .login, title: "Router", username: "dummy-user", password: "dummy-pass", urls: ["http://192.168.0.1"])
+        model.save(site)
+        model.save(missing)
+        model.save(local)
+
+        await model.refreshSiteIcons()
+        XCTAssertEqual(fetched.value.sorted(), ["dummy.example.com", "missing.example.com"])
+        XCTAssertEqual(model.siteIcon(for: site), png)
+        XCTAssertNil(model.siteIcon(for: missing))
+        XCTAssertNil(model.siteIcon(for: local))
+
+        await model.refreshSiteIcons()
+        XCTAssertEqual(fetched.value.count, 2)
+
+        model.lock()
+        XCTAssertNil(model.siteIcon(for: site))
+        await model.unlock(password: password)
+        XCTAssertEqual(model.siteIcon(for: site), png)
+
+        model.siteIconsEnabled = false
+        XCTAssertNil(model.siteIcon(for: site))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: model.siteIconDirectory.path))
+        await model.refreshSiteIcons()
+        XCTAssertEqual(fetched.value.count, 2)
+    }
+
     func testExportNeedsTheMasterPasswordAgain() async throws {
         let model = await makeUnlockedModel()
         model.save(Item(category: .login, title: "Dummy site", username: "dummy-user", password: "dummy-pass-1", urls: ["https://example.com"]))
@@ -538,6 +583,9 @@ final class Box<T>: @unchecked Sendable {
     var value: T {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+    func mutate(_ body: (inout T) -> Void) {
+        lock.lock(); body(&stored); lock.unlock()
     }
 }
 
