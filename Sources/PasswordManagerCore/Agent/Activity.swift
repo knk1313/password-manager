@@ -87,6 +87,7 @@ public struct AgentActivity: Codable, Equatable, Sendable, Identifiable {
         case .copyCode: return "ワンタイムパスワードをコピー"
         case .store: return "値を保存"
         case .ask: return "値の入力を頼む"
+        case .status: return "状態の確認"
         }
     }
 
@@ -94,7 +95,7 @@ public struct AgentActivity: Codable, Equatable, Sendable, Identifiable {
         switch kind {
         case .resolve, .store, .ask:
             return request.references
-        case .metadata:
+        case .metadata, .status:
             return []
         case .fill, .fillForm, .copyCode, .file:
             let title = request.itemID.flatMap(UUID.init(uuidString:)).flatMap { contents.item(id: $0) }?.title

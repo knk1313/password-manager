@@ -1196,6 +1196,9 @@ public final class AppModel: ObservableObject {
         let terminal = request.agent.map {
             TerminalSession(key: shell.key + AppModel.agentGrantSuffix, name: "\(shell.name)（\(String($0.prefix(40)))）")
         } ?? shell
+        if request.kind == .status {
+            return AgentResponse(status: .ok, message: hasValidGrant(terminal.key) ? AppModel.grantedStatus : AppModel.notGrantedStatus)
+        }
         let response = await answerAgentRequest(request, terminal: terminal)
         recordAgentActivity(request, response: response, terminal: terminal)
         return response
@@ -1372,6 +1375,9 @@ public final class AppModel: ObservableObject {
     public func agentGrantItemTitles(_ grant: AgentGrant) -> [String]? {
         grant.items.map { ids in ids.compactMap { contents.item(id: $0)?.title }.sorted() }
     }
+
+    public static let grantedStatus = "このターミナルは許可済み"
+    public static let notGrantedStatus = "このターミナルはまだ許可していない（最初に使うとき Touch ID などで聞く）"
 
     func hasValidGrant(_ key: String) -> Bool {
         guard let grant = agentGrants[key] else { return false }

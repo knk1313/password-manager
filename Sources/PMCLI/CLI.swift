@@ -202,6 +202,7 @@ public struct CLI {
       pm import-env FILE --item タイトル [--force] [--write]
                                              .env の値を1つの項目に取り込み、参照に置き換えた .env を出す（--write でその場で置き換える）
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
+      pm doctor                               AI エージェントに使わせる準備（アプリ・ルール・フック・.env）を確かめる
       pm scan --staged | --install-hook       git でステージした変更に平文の秘密があれば止める（--install-hook で pre-commit に入れる）
       pm sign-ins [アカウント]                 Google や Apple でサインインするサービスを、アカウントごとに出す
       pm env mount .env [--item 名前]          .env を名前付きパイプにし、アプリが読むたびに値を渡す（--item で値を保管庫に移す）
@@ -304,6 +305,7 @@ public struct CLI {
             case "restore": try cmdRestore(rest)
             case "accept-older": try cmdAcceptOlder(rest)
             case "completion": try cmdCompletion(rest)
+            case "doctor": try cmdDoctor(rest)
             default:
                 throw UsageError(message: "知らないコマンド: \(command)（pm help で一覧）")
             }

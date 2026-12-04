@@ -533,6 +533,39 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("scan", "--staged", "--vault"), 2)
     }
 
+    func testDoctorReportsWhatIsMissingForAgents() throws {
+        let h = try Harness()
+        h.runner.captureExitCode = 128
+        h.files[".env"] = "SERVICE_TOKEN=dummy-plain-token-value\nPORT=3000\n"
+        XCTAssertEqual(h.run("doctor"), 0, h.err)
+        let states = h.out.split(separator: "\n").map { $0.split(separator: "\t").map(String.init) }
+        XCTAssertEqual(states.map { $0[0] }, ["-", "要対応", "要対応", "-", "要対応"])
+        XCTAssertEqual(states.map { $0[1] }, ["エージェントモード", "アプリ", "エージェント向けのルール", "pre-commit", ".env"])
+        XCTAssertTrue(states[4][2].contains("SERVICE_TOKEN"))
+        XCTAssertFalse(h.out.contains("dummy-plain"))
+        XCTAssertTrue(h.err.contains("3件"), h.err)
+
+        let agent = FakeAgent(AgentResponse(status: .ok, message: "このターミナルは許可済み"))
+        h.agent = agent
+        h.processEnvironment["CLAUDECODE"] = "1"
+        h.runner.captureExitCode = 0
+        h.runner.captureOutputs = ["git rev-parse --git-path hooks/pre-commit": ".git/hooks/pre-commit\n"]
+        h.files[".git/hooks/pre-commit"] = CLI.scanHook
+        h.files["AGENTS.md"] = "# dummy\n\n" + AgentRules.section
+        h.files[".env"] = "SERVICE_TOKEN=pm://proj/SERVICE_TOKEN\nPORT=3000\n"
+        XCTAssertEqual(h.run("doctor"), 0, h.err)
+        XCTAssertEqual(h.out.split(separator: "\n").map { String($0.prefix(2)) }, ["ok", "ok", "ok", "ok", "ok"])
+        XCTAssertTrue(h.out.contains("許可済み"), h.out)
+        XCTAssertEqual(agent.requests.map(\.kind), [.status])
+        XCTAssertEqual(agent.requests.first?.agent, "Claude Code")
+
+        h.files["AGENTS.md"] = "# dummy\n\n\(AgentRules.heading)\n\n- dummy old rule\n"
+        agent.response = AgentResponse(status: .locked)
+        XCTAssertEqual(h.run("doctor"), 0, h.err)
+        XCTAssertTrue(h.out.contains("要対応\tアプリ\tロック中"), h.out)
+        XCTAssertTrue(h.out.contains("ルールが古い"), h.out)
+    }
+
     func testScanInstallsAPreCommitHookOnce() throws {
         let h = try Harness()
         h.runner.captureOutputs = ["git rev-parse --git-path hooks/pre-commit": ".git/hooks/pre-commit\n"]

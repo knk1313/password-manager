@@ -118,7 +118,9 @@ pm activity --clear              # エージェントモードでは断る
 pm agent-rules --write
 ```
 
-`pm agent-rules` だけなら書かずに出す。書くのは、値を .env やチャットに書かない、`pm run` で動かす、新しいトークンは `pm ask` で頼む、`pm` が断ったら本人に頼む、の決まり。
+`pm agent-rules` だけなら書かずに出す。
+
+`pm doctor` は、アプリにつながるか、このターミナルを許可済みか、ルール・pre-commit のフック・.env の平文の値を確かめ、直し方を出す。
 
 ## 守れないこと
 
