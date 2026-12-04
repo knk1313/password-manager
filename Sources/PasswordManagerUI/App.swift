@@ -87,6 +87,17 @@ struct VaultCommands: Commands {
                 .disabled(model.phase != .unlocked)
             Button("緊急キットを表示…") { model.showEmergencyKit() }
                 .disabled(model.phase != .unlocked)
+            Divider()
+            Button("項目を複製") {
+                if let item = model.selectedItem { model.duplicate(item.id) }
+            }
+            .keyboardShortcut("d", modifiers: .command)
+            .disabled(model.phase != .unlocked || model.selectedItem.map(\.isDeleted) != false)
+            Button("パスワードを大きく表示") {
+                if let item = model.selectedItem { model.showLargeType("\(item.title) のパスワード", item.password) }
+            }
+            .keyboardShortcut("y", modifiers: [.command, .shift])
+            .disabled(model.phase != .unlocked || (model.selectedItem?.password.isEmpty ?? true) || model.selectedItem?.category == .sshKey)
         }
         CommandGroup(after: .importExport) {
             Button("パスワードを CSV から読み込む…") { chooseCSV() }

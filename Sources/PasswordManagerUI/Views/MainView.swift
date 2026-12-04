@@ -51,6 +51,9 @@ struct MainView: View {
             ItemEditView(item: Item(category: category, title: "", folderID: model.selectedFolderID), isNew: true)
                 .environmentObject(model)
         }
+        .sheet(item: $model.largeType) { request in
+            LargeTypeView(request: request)
+        }
         .safeAreaInset(edge: .bottom) {
             ErrorBanner()
                 .padding(.horizontal)
@@ -175,6 +178,9 @@ struct ItemContextMenu: View {
         }
         if !item.password.isEmpty {
             Button("パスワードをコピー") { model.copy(item.password) }
+            if item.category != .sshKey {
+                Button("パスワードを大きく表示") { model.showLargeType("\(item.title) のパスワード", item.password) }
+            }
         }
         if let totp = TOTPConfiguration(parsing: item.totp) {
             Button("ワンタイムパスワードをコピー") { model.copy(totp.code(at: Date())) }
@@ -185,9 +191,11 @@ struct ItemContextMenu: View {
             Button("完全に削除", role: .destructive) { model.deletePermanently(item.id) }
         } else if item.isArchived {
             Button("アーカイブから戻す") { model.setArchived(item.id, false) }
+            Button("複製") { model.duplicate(item.id) }
             Button("削除", role: .destructive) { model.moveToTrash(item.id) }
         } else {
             Button(item.favorite ? "お気に入りから外す" : "お気に入りにする") { model.toggleFavorite(item.id) }
+            Button("複製") { model.duplicate(item.id) }
             if !model.contents.folders.isEmpty {
                 Menu("フォルダに移す") {
                     let current = model.contents.normalizedFolderID(item.folderID)
