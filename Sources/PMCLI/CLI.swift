@@ -50,7 +50,11 @@ public struct CLIEnvironment {
     public var readFile: (String) throws -> String
     public var readData: (String) throws -> Data
     public var writeNewFile: (String, Data, Bool) throws -> Void
-    public var writeTextFile: (String, String) throws -> Void = { try $1.write(toFile: $0, atomically: true, encoding: .utf8) }
+    public var writeTextFile: (String, String) throws -> Void = { path, text in
+        let permissions = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions]
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
+        if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path) }
+    }
     public var writeOutData: (Data) -> Void
     public var agent: AgentConnecting?
     public var nativePort: NativeMessagePort?
@@ -192,8 +196,8 @@ public struct CLI {
       pm share 項目 --out FILE [--days N] [--no-files]
                                              項目を合言葉で暗号化したファイルにする（合言葉を出す。既定7日で開けなくなる）
       pm share open FILE [--folder F]         共有ファイルを合言葉で開き、保管庫に入れる
-      pm import-env FILE --item タイトル [--force]
-                                             .env の値を1つの項目に取り込み、参照に置き換えた .env を出す
+      pm import-env FILE --item タイトル [--force] [--write]
+                                             .env の値を1つの項目に取り込み、参照に置き換えた .env を出す（--write でその場で置き換える）
       pm scan [DIR...] [--vault]              .env と .npmrc に平文で残ったトークンを探す（--vault で保管庫と同じ値か調べる）
       pm sign-ins [アカウント]                 Google や Apple でサインインするサービスを、アカウントごとに出す
       pm env mount .env [--item 名前]          .env を名前付きパイプにし、アプリが読むたびに値を渡す（--item で値を保管庫に移す）
@@ -404,20 +408,25 @@ public struct CLI {
         }
     }
 
-    func metadataContents(command: String) throws -> VaultContents {
-        if let agent = env.agent,
-           let response = try? sendToApp(agent, AgentRequest(kind: .metadata, command: requestLabel(command))) {
-            switch response.status {
-            case .ok:
-                if let contents = response.contents { return contents }
-            case .denied:
-                throw AgentDenied(message: response.message)
-            case .error:
-                if let message = response.message { throw UsageError(message: message) }
-            case .locked:
-                env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
-            }
+    func appContents(command: String) throws -> VaultContents? {
+        guard let agent = env.agent,
+              let response = try? sendToApp(agent, AgentRequest(kind: .metadata, command: requestLabel(command))) else { return nil }
+        switch response.status {
+        case .ok:
+            return response.contents
+        case .denied:
+            throw AgentDenied(message: response.message)
+        case .error:
+            if let message = response.message { throw UsageError(message: message) }
+            return nil
+        case .locked:
+            env.writeErr("Password Manager アプリがロック中なので、マスターパスワードで開く\n")
+            return nil
         }
+    }
+
+    func metadataContents(command: String) throws -> VaultContents {
+        if let contents = try appContents(command: command) { return contents }
         return try agentView(unlock().0.contents).withoutSecrets()
     }
 
@@ -1787,20 +1796,70 @@ public struct CLI {
         }
     }
 
+    struct ImportedEnv {
+        var vars: [EnvVar]
+        var stored: [String]
+        var references: [String: String]
+    }
+
     func cmdImportEnv(_ args: [String]) throws {
-        let parsed = try parseArguments(args, values: ["item"], flags: ["force"])
+        let parsed = try parseArguments(args, values: ["item"], flags: ["force", "write"])
         guard parsed.positionals.count == 1 else { throw UsageError(message: "import-env には .env のパスを1つ渡す") }
-        guard let title = parsed.value("item"), !title.isEmpty else {
+        let path = parsed.positionals[0]
+        let title = parsed.value("item") ?? ""
+        let imported = try importEnv(path, into: title, force: parsed.has("force"), write: parsed.has("write"), command: "pm import-env \(path)")
+        if imported.stored.isEmpty {
+            env.writeErr("\(path) に取り込む平文の値はない\n")
+            if parsed.has("write") { return }
+        } else if parsed.has("write") {
+            env.writeErr("\(imported.stored.count)件を \(title) に取り込み、\(path) の値を参照に置き換えた\n")
+            return
+        }
+        let lines = imported.vars.map { "\($0.key)=\(imported.references[$0.key] ?? $0.value)" }
+        env.writeOut(lines.joined(separator: "\n") + "\n")
+        if !imported.stored.isEmpty {
+            env.writeErr("\(imported.stored.count)件を \(title) に取り込んだ。出力で \(path) を置き換え、平文の値を残さない（コメントは出力に含まれない。--write ならその場で置き換える）\n")
+        }
+    }
+
+    func importEnv(_ path: String, into title: String, force: Bool, write: Bool, command: String) throws -> ImportedEnv {
+        guard !title.isEmpty else {
             throw UsageError(message: "--item で取り込み先の項目名を決める（例: --item myapp）")
         }
-        let path = parsed.positionals[0]
         if EnvMountFile.kind(of: path) == .pipe {
             throw UsageError(message: "\(path) はマウントした .env。pm env unmount で戻してから取り込む")
         }
-        let vars = try EnvFile.parse(env.readFile(path))
+        let original = try env.readFile(path)
+        let vars = try EnvFile.parse(original)
+        let plain = vars.filter { !$0.value.isEmpty && !SecretReference.isReference($0.value) }
+        var references: [String: String] = [:]
+        for v in plain { references[v.key] = SecretReference(item: title, field: v.key).description }
+        guard !plain.isEmpty else { return ImportedEnv(vars: vars, stored: [], references: [:]) }
+        try storeEnv(plain, into: title, force: force, command: command)
+        if write {
+            try env.writeTextFile(path, EnvFile.replacingValues(in: original, with: references))
+        }
+        return ImportedEnv(vars: vars, stored: plain.map(\.key), references: references)
+    }
+
+    func storeEnv(_ plain: [EnvVar], into title: String, force: Bool, command: String) throws {
+        func checkConflicts(_ item: Item?) throws {
+            let conflicts = plain.filter { v in item?.customFields.contains { $0.label == v.key } ?? false }
+            if !conflicts.isEmpty && !force {
+                throw UsageError(message: "\(title) にすでにあるフィールド（上書きするなら --force）: \(conflicts.map(\.key).joined(separator: ", "))")
+            }
+        }
+        if let contents = try appContents(command: command) {
+            try checkConflicts(try? contents.find(title))
+            for v in plain {
+                let reference = SecretReference(item: title, field: v.key)
+                guard try storeThroughApp(v.value, reference: reference, create: true, command: "\(command) \(v.key)") else {
+                    throw UsageError(message: "途中で Password Manager アプリにつながらなくなった。\(v.key) から先は保存していない")
+                }
+            }
+            return
+        }
         let (session, _) = try unlock()
-        var lines: [String] = []
-        var stored = 0
         try session.modify { contents in
             var item: Item
             var isNew = false
@@ -1810,31 +1869,17 @@ public struct CLI {
                 item = Item(category: .apiCredential, title: title, createdAt: env.now())
                 isNew = true
             }
-            let conflicts = vars.filter { v in
-                !v.value.isEmpty && !SecretReference.isReference(v.value)
-                    && item.customFields.contains { $0.label == v.key }
-            }
-            if !conflicts.isEmpty && !parsed.has("force") {
-                throw UsageError(message: "\(title) にすでにあるフィールド（上書きするなら --force）: \(conflicts.map(\.key).joined(separator: ", "))")
-            }
-            for v in vars {
-                if v.value.isEmpty || SecretReference.isReference(v.value) {
-                    lines.append("\(v.key)=\(v.value)")
-                    continue
-                }
+            try checkConflicts(isNew ? nil : item)
+            for v in plain {
                 if let index = item.customFields.firstIndex(where: { $0.label == v.key }) {
                     item.customFields[index].value = v.value
                 } else {
                     item.customFields.append(CustomField(label: v.key, value: v.value))
                 }
-                stored += 1
-                lines.append("\(v.key)=\(SecretReference(item: title, field: v.key))")
             }
             if isNew { contents.add(item) }
             try contents.update(item, at: env.now())
         }
-        env.writeOut(lines.joined(separator: "\n") + "\n")
-        env.writeErr("\(stored)件を \(title) に取り込んだ。出力で \(path) を置き換え、平文の値を残さない（コメントは出力に含まれない）\n")
     }
 
     func cmdImportCSV(_ args: [String]) throws {

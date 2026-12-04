@@ -468,6 +468,41 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(h.run("gen", "--rules", "required: lower", "--pin"), 2)
     }
 
+    func testImportEnvThroughTheAppRewritesTheFileInPlace() throws {
+        let h = try initialized()
+        let original = "# dummy values only\nexport TOKEN=\"dummy-token-value\"\nPORT=3000\nREF=pm://Other/x\n"
+        h.files["/proj/.env"] = original
+        var existing = VaultContents()
+        existing.add(Item(category: .apiCredential, title: "proj", customFields: [CustomField(label: "TOKEN", value: "")]))
+        let agent = FakeAgent(AgentResponse(status: .ok, contents: existing.withoutSecrets()))
+        h.agent = agent
+        h.processEnvironment["CLAUDECODE"] = "1"
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", "--write"), 2)
+        XCTAssertTrue(h.err.contains("TOKEN"), h.err)
+        XCTAssertEqual(h.files["/proj/.env"], original)
+        XCTAssertEqual(agent.requests.map(\.kind), [.metadata])
+
+        agent.response = AgentResponse(status: .ok, contents: VaultContents())
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", "--write"), 0, h.err)
+        XCTAssertEqual(h.files["/proj/.env"], "# dummy values only\nexport TOKEN=pm://proj/TOKEN\nPORT=pm://proj/PORT\nREF=pm://Other/x\n")
+        XCTAssertEqual(h.out, "")
+        XCTAssertFalse(h.err.contains("dummy-token-value"))
+        let stores = agent.requests.filter { $0.kind == .store }
+        XCTAssertEqual(stores.map(\.value), ["dummy-token-value", "3000"])
+        XCTAssertEqual(stores.map(\.references), [["pm://proj/TOKEN"], ["pm://proj/PORT"]])
+
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", "--write"), 0, h.err)
+        XCTAssertTrue(h.err.contains("取り込む平文の値はない"), h.err)
+
+        agent.response = nil
+        h.files["/proj/.env"] = "TOKEN=dummy-locked\n"
+        XCTAssertEqual(h.run("import-env", "/proj/.env", "--item", "proj", "--write", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.files["/proj/.env"], "TOKEN=pm://proj/TOKEN\n")
+        h.processEnvironment["CLAUDECODE"] = nil
+        XCTAssertEqual(h.run("get", "proj", "--field", "TOKEN", answers: [pw]), 0, h.err)
+        XCTAssertEqual(h.out.trimmingCharacters(in: .newlines), "dummy-locked")
+    }
+
     func testSetCreateAndRead() throws {
         let h = try initialized()
         XCTAssertEqual(h.run("set", "Tokens", "GITHUB_TOKEN", answers: [pw], stdin: "dummy-token"), 1)
