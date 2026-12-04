@@ -11,7 +11,9 @@ enum AgentRules {
     - 秘密が要るコマンドは `pm run --env-file .env -- コマンド` で動かす
     - 参照は `pm ls` と `pm ref 項目` で調べる
     - 新しいトークンが要るときは、チャットに貼ってもらわず `pm ask 項目 フィールド --note 理由` で本人にアプリで入れてもらい、出た参照を .env に書く
-    - 平文のトークンが残っていないかは `pm scan` で調べる
+    - 自分で決めるパスワード（ローカルの DB など）は `pm set 項目 フィールド --generate --create` で作り、出た参照を使う
+    - 平文の値が残った .env は `pm import-env .env --item 項目 --write` で移す。残っていないかは `pm scan` で調べる
+    - コミットが `pm scan --staged` に止められたら、`--no-verify` で飛ばさずに値を移す
     - `pm` が終了コード 3 で断ったら、ほかの方法で値を取らずに本人に頼む
 
     """

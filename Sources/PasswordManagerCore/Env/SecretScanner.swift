@@ -131,6 +131,30 @@ public enum SecretScanner {
         return findings
     }
 
+    public static func scanTokens(text: String, path: String) -> [SecretFinding] {
+        guard !text.contains("\0") else { return [] }
+        var findings: [SecretFinding] = []
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            let range = NSRange(line.startIndex..., in: line)
+            for pattern in patterns {
+                guard let match = pattern.regex.firstMatch(in: line, range: range),
+                      let matchRange = Range(match.range, in: line) else { continue }
+                let token = String(line[matchRange])
+                let lower = token.lowercased()
+                if pattern.kind != "秘密鍵", looksLikePlaceholder(token) || lower.contains("dummy") || lower.contains("fake") { continue }
+                let shown = pattern.kind == "秘密鍵" ? "-----BEGIN …" : hint(for: token)
+                findings.append(SecretFinding(path: path, line: index + 1, key: "-", kind: pattern.kind, hint: shown, value: token))
+                break
+            }
+        }
+        return findings
+    }
+
+    public static func scanStaged(text: String, path: String) -> [SecretFinding] {
+        let name = (path as NSString).lastPathComponent
+        return isCandidateFile(name) ? scan(text: text, path: path) : scanTokens(text: text, path: path)
+    }
+
     public static func scan(directory: URL) -> SecretScanResult {
         var result = SecretScanResult()
         let manager = FileManager.default
