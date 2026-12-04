@@ -57,6 +57,7 @@ public enum ItemShare {
         var copy = item
         copy.passwordHistory = []
         copy.fieldHistory = []
+        copy.versions = []
         copy.relatedIDs = []
         copy.watchtowerIgnored = []
         copy.folderID = nil

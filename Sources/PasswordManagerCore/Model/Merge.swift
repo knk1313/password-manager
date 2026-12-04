@@ -140,5 +140,6 @@ extension Item {
         if fieldHistory.count > Item.maxFieldHistory {
             fieldHistory.removeLast(fieldHistory.count - Item.maxFieldHistory)
         }
+        keepLosingVersions(of: loser)
     }
 }

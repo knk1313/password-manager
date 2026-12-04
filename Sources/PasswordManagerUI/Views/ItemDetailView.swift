@@ -106,6 +106,9 @@ struct ItemDetailView: View {
                 if !item.valueHistory.isEmpty {
                     ValueHistorySection(item: item)
                 }
+                if !item.versions.isEmpty {
+                    VersionHistorySection(item: item)
+                }
                 if item.isActive || !model.contents.relatedItems(of: item.id).isEmpty {
                     RelatedItemsSection(item: item)
                 }
@@ -789,6 +792,50 @@ struct ValueHistorySection: View {
             Button("戻す") { model.restoreValue(entry, of: item.id) }
         } message: { _ in
             Text("いまの値は「以前の値」に残ります。")
+        }
+    }
+}
+
+struct VersionHistorySection: View {
+    @EnvironmentObject var model: AppModel
+    let item: Item
+    @State var pending: ItemVersion?
+
+    var body: some View {
+        DisclosureGroup("以前の内容（\(item.versions.count)）") {
+            ForEach(Array(item.versions.enumerated()), id: \.offset) { _, version in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(version.replacedAt.formatted(date: .abbreviated, time: .shortened) + " まで")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(version.title)
+                        if !version.username.isEmpty {
+                            Text(version.username).foregroundStyle(.secondary)
+                        }
+                        let changed = version.changes(comparedWith: item)
+                        if !changed.isEmpty {
+                            Text("いまと違う: " + changed.joined(separator: "・"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if item.isActive && !version.changes(comparedWith: item).isEmpty {
+                        Button("戻す") { pending = version }
+                            .help("タイトル・ユーザー名・URL・メモ・タグをこの内容に戻す（いまの内容も残る）")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "\(item.title) をこの内容に戻しますか？",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { version in
+            Button("戻す") { model.restoreVersion(version, of: item.id) }
+        } message: { _ in
+            Text("パスワードなどの値はそのままです。いまの内容は「以前の内容」に残ります。")
         }
     }
 }

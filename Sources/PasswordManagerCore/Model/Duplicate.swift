@@ -45,6 +45,7 @@ extension VaultContents {
         copy.passwordChangedAt = original.password.isEmpty ? nil : date
         copy.passwordHistory = []
         copy.fieldHistory = []
+        copy.versions = []
         copy.archivedAt = nil
         copy.deletedAt = nil
         copy.passkey = nil

@@ -572,6 +572,13 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func restoreVersion(_ version: ItemVersion, of id: UUID) {
+        mutate { contents in
+            guard let item = contents.item(id: id), item.isActive else { return }
+            try contents.update(item.restoring(version))
+        }
+    }
+
     public func duplicate(_ id: UUID) {
         var copy: Item?
         mutate { copy = try $0.duplicate(id, at: now()) }
